@@ -83,12 +83,18 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B0** | Pre-flight. **Done 24 Nov 2026** (the baseline capture, `sql/baseline-2026-11-24.json`). |
 | **B1** | Foundation SQL: `sql/b1-foundation.sql`, `b1-verify.sql`, `b1-rollback.sql`. Purely additive. **Done 24 Nov 2026** (see below). |
 | **B2** | Worker **log-only** mode. It verifies logins and refuses nothing (§7). **Done: deployed live 25 Nov 2026** (`271c1d6`, see below). |
-| **B3** | App **r102**: sign-in on desktop and phone. |
+| **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Written and harness-tested 25 Nov 2026; committed, not yet pushed or deployed.** |
+| **B3b** | App **r103**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. Then the desktop's `client_slug IS NULL` import fallback comes out. |
 | **B4** | Worker **enforce**. |
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. |
 | **B6** | Close-out. |
 
-**Status as of 25 Nov 2026: B0, B1 and B2 are done. B3 (app r102, sign-in) is next.**
+**Status as of 25 Nov 2026: B0, B1 and B2 are done. B3a (r102, desktop sign-in) is written and
+harness-tested, awaiting Jeremy's approval to push. B3b (r103, the phone) is next.**
+
+B3 was split in two on 25 Nov 2026: the desktop first (B3a), the phone after (B3b). Until B3b, the
+r101 phone keeps sending the publishable key as its bearer, which the allow-all policies still
+accept. That is why **no B5 step can start before B3b is live on every phone** (§6 notes 2 and 4).
 
 B2 was deployed live on 25 Nov 2026 by Jeremy, by pasting `worker/auditpro-proxi.js` as
 committed in `271c1d6` into the Cloudflare editor. How that was checked is in §7, "Deployed,
@@ -143,12 +149,14 @@ baseline and ran r101's real request shapes against them.
    `console.warn`s on that failure, so an auditor's density correction would silently never reach
    master. The fix needs an app change, or a deliberate acceptance.
 4. **Under §3, `anon` gets nothing.** Every r101 request fails once its table is locked, so B3
-   sign-in, and every device actually running r102, must come before each B5 step.
+   sign-in, and every device actually running it (desktop r102 = B3a, phone r103 = B3b), must come
+   before each B5 step.
 5. **Read in the code, not run:** r101's `addClient` saves a new venue through `dbSaveClient`,
    which is `PATCH ap_clients?slug=eq.<new slug>`. That matches zero rows and returns 204, and the
    app shows "✓ Saved". No r101 code path INSERTs into `ap_clients`, so a venue added on the desktop
    never reaches the server. This predates B1 and B1 did not cause it. It matters for B5's
-   `ap_clients` INSERT = `is_owner()`.
+   `ap_clients` INSERT = `is_owner()`. **Fixed in r102 (B3a):** `addClient` is now an owner-only
+   INSERT, read back by slug before it goes on screen.
 6. **These already behave correctly under §3:**
    - An auditor's `dbSaveSession` upsert works at their own venue.
    - An upsert that names another venue's `session_id` is refused, so a period can't be taken
@@ -250,3 +258,15 @@ B2 (`271c1d6`) is live. Checked three ways:
 - What enforce refuses, route by route. For example, whether AI calls need `ap_is_staff()` and
   uploads need `ap_can_work(slug)` (§2).
 - Whether the allowed origin is tightened.
+
+### What r102 (B3a) already expects of B4
+
+The desktop is built against these. If B4 does it differently, the desktop must change with it.
+
+- **An expired token gets `401` with the JSON body `{"error": "token_expired"}`.** That is the only
+  Worker answer r102 refreshes the login for and retries, once (`workerFetch`). Any other `401`, or
+  a `403`, is shown as an error and not retried.
+- **The token arrives as `Authorization: Bearer <access token>`.** r102 sends no `apikey` to the
+  Worker.
+- **Preflights still need `Access-Control-Allow-Headers: Content-Type, Authorization`** (B2 already
+  sends it).

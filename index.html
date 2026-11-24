@@ -367,6 +367,10 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<!-- r102 (B3a) — supabase-js, for SIGN-IN ONLY (data requests stay hand-written fetch). Pinned to an
+     exact version, with an integrity hash: the browser refuses the file if one byte differs. The
+     bytes were checked against the npm tarball, whose own hash matches the registry (25 Nov 2026). -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js" integrity="sha384-TcHRA3zBbn+Lexh5n+Oil4guNPOS3rjNDpGRAN46u/s/mB2IZ50ceC6TYDU2yvgK" crossorigin="anonymous"></script>
 </head>
 <body>
 <div class="shell">
@@ -463,6 +467,7 @@
       </div>
     </div>
     <div id="db-status" style="margin-top:8px;padding:2px 4px;"></div>
+    <div id="auth-status" style="margin-top:6px;padding:2px 4px;"></div>
   </div>
 </aside>
 
@@ -2002,7 +2007,7 @@
     <div class="form-group"><label>Audit frequency</label><select><option>Weekly</option><option>Fortnightly</option><option>Monthly</option><option>Quarterly</option></select></div>
     <div class="modal-actions">
       <button class="btn btn-secondary" onclick="closeModal('newClientModal')">Cancel</button>
-      <button class="btn btn-primary" onclick="addClient()">Add client</button>
+      <button class="btn btn-primary" id="nc-add-btn" onclick="addClient()">Add client</button>
     </div>
   </div>
 </div>
@@ -2631,20 +2636,14 @@ function addToMasterCatalogue(prod) {
   }
   if(!DB._ready) return;
   const slug = masterSlug(prod.n||prod.name||'');
-  const headers = {
-    'Content-Type': 'application/json',
-    'apikey': SUPABASE_CONFIG.key,
-    'Authorization': 'Bearer ' + SUPABASE_CONFIG.key,
-    'Prefer': 'return=minimal'
-  };
-  // Use Supabase upsert with on_conflict parameter
-  fetch(`${SUPABASE_CONFIG.url}/rest/v1/ap_master_products?on_conflict=slug`, {
-    method: 'POST',
-    headers: { ...headers, 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify({ slug, data: toSave })
-  }).then(r => {
-    if(!r.ok) console.warn('Master catalogue save status:', r.status);
-  }).catch(e => console.warn('Master save error:', e));
+  // r102 — through the ONE Supabase door (DB.upsertResult → sbFetch → sbHeaders), so it carries the
+  // signed-in login's token like every other request; it had its own header block with the
+  // publishable key as the bearer. Same upsert (on_conflict=slug, merge-duplicates). Still
+  // fire-and-forget, and a failure is still only a console warning, exactly as before —
+  // auth-design.md §6 note 3 (an auditor's master write is refused under B5) is a separate, open item.
+  DB.upsertResult('ap_master_products', { slug, data: toSave }).then(res => {
+    if(!res.ok) console.warn('Master catalogue save status:', res.reason, res.status || '');
+  });
 }
 
 // Merge master catalogue into a client's products (fill gaps, don't overwrite)
@@ -2719,6 +2718,8 @@ function deleteClient(id) {
   // Coerce to same type for comparison (handles string/number mismatch from Supabase)
   const c = clients.find(x => String(x.id) === String(id));
   if(!c) { console.log('deleteClient: client not found for id', id); return; }
+  // r102 — the r98 refusal, which now also refuses while signed out.
+  if (refuseWriteBackendDown('Deleting ' + (c.name || 'this venue'))) return false;
 
   // Use a small inline modal instead of confirm() which can be blocked on file://
   const overlay = document.createElement('div');
@@ -2735,15 +2736,25 @@ function deleteClient(id) {
   document.body.appendChild(overlay);
 
   overlay.querySelector('#del-cancel').onclick  = () => overlay.remove();
-  overlay.querySelector('#del-confirm').onclick = () => {
+  overlay.querySelector('#del-confirm').onclick = async () => {
     overlay.remove();
+    // r102 FIX 5 — the SERVER goes first, and the venue leaves this screen only once the server says
+    // its row is gone. The old order removed it here and then fired a DELETE whose answer nobody read,
+    // so a refused delete showed the venue as gone and brought it back at the next reload.
+    if(DB._ready) {
+      const res = await DB.deleteResult('ap_clients', '?slug=eq.' + encodeURIComponent(clientSlug(c)));
+      if(!res.ok) {
+        reportWriteFailure('Deleting venue ' + (c.name || clientSlug(c)), res.reason, res.status, writeFailDetail(res));
+        alert('VENUE NOT DELETED\n\n' + (c.name || clientSlug(c)) + ' is still there: ' + writeFailReasonText(res) + '.');
+        return;
+      }
+    }
     clients = clients.filter(x => String(x.id) !== String(id));
     if(activeClient && String(activeClient.id) === String(id)) {
       activeClient = null;
       document.getElementById('client-nav').style.display    = 'none';
       document.getElementById('client-context').style.display= 'none';
     }
-    if(DB._ready) DB.delete('ap_clients', `?slug=eq.${clientSlug(c)}`);
     renderOverview();
     renderDropdown();
   };
@@ -2854,8 +2865,10 @@ function renderPage(page) {
       </div>`;
     document.getElementById('dash-audits').innerHTML=c.audits.map(a=>`<tr><td class="td-mono">${a.d}</td><td><span class="var-pill ${a.vc}">${a.v}</span></td><td><span class="chip ${a.sc}">${a.s}</span></td></tr>`).join('');
     document.getElementById('dash-prog').innerHTML=c.prog.map(p=>`<div class="progress-row"><div class="progress-label">${p.l}</div><div class="progress-bar"><div class="progress-fill" style="width:${p.p}%;background:${p.c};"></div></div><div class="progress-val">${p.v}</div></div>`).join('');
-    document.getElementById('dash-insight').innerHTML=`<div class="insight-card" style="border:1px solid ${c.insightPrev.bdr};background:linear-gradient(135deg,${c.insightPrev.bg},transparent);"><div class="insight-header"><div style="width:28px;height:28px;border-radius:7px;background:rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:center;font-size:16px;">${c.insightPrev.icon}</div><div class="insight-title">${c.insightPrev.title}</div></div><div class="insight-body">${c.insightPrev.body}</div><div class="insight-action" onclick="navigate('insights')">View all recommendations →</div></div>`;
-    document.getElementById('dash-metrics').innerHTML=c.metrics.map(m=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);"><span style="font-size:13px;color:var(--text2);">${m.l}</span><span style="font-family:var(--font-mono);font-size:14px;color:${m.ok?'var(--green)':'var(--amber)'};">${m.v}</span></div>`).join('');
+    // r102 — a venue made by addClient has no insightPrev and no metrics, so these two lines threw
+    // (since April 2026) and left the PREVIOUS venue's insight card on screen. Now they render empty.
+    document.getElementById('dash-insight').innerHTML=!c.insightPrev?'':`<div class="insight-card" style="border:1px solid ${c.insightPrev.bdr};background:linear-gradient(135deg,${c.insightPrev.bg},transparent);"><div class="insight-header"><div style="width:28px;height:28px;border-radius:7px;background:rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:center;font-size:16px;">${c.insightPrev.icon}</div><div class="insight-title">${c.insightPrev.title}</div></div><div class="insight-body">${c.insightPrev.body}</div><div class="insight-action" onclick="navigate('insights')">View all recommendations →</div></div>`;
+    document.getElementById('dash-metrics').innerHTML=(c.metrics||[]).map(m=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);"><span style="font-size:13px;color:var(--text2);">${m.l}</span><span style="font-family:var(--font-mono);font-size:14px;color:${m.ok?'var(--green)':'var(--amber)'};">${m.v}</span></div>`).join('');
   }
   if(page==='purchases'){
     // KPIs are scoped to the VIEWED period (r60) — "Invoices this period" / "Total purchases"
@@ -3658,7 +3671,10 @@ async function generateAIQuestions(type) {
   };
 
   try {
-    const response = await fetch('https://auditpro-proxi.jeremyaibuid.workers.dev', {
+    // r102 — through workerFetch, which sends the signed-in login's token (the Worker logs it now and
+    // will require it from B4). It also gains the response.ok check every other AI call site has:
+    // without it, a refused call was parsed as if it were an answer.
+    const response = await workerFetch(WORKER_URL, {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -3668,6 +3684,7 @@ async function generateAIQuestions(type) {
         messages:[{role:'user',content:prompts[type]}]
       })
     });
+    if (!response.ok) throw new Error('API error ' + response.status);
     const data = await response.json();
     const text = data.content?.[0]?.text || 'No response generated.';
 
@@ -5146,7 +5163,8 @@ Write professional, specific, non-accusatory auditor commentary. Return ONLY a J
 Only include categoryNotes for categories present in the data above. Keep each field concise and board-ready.`;
 
   try {
-    const response = await fetch('https://auditpro-proxi.jeremyaibuid.workers.dev', {
+    // r102 — through workerFetch (the signed-in login's token). Error handling unchanged.
+    const response = await workerFetch(WORKER_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -5666,10 +5684,21 @@ document.addEventListener('click', e => {
   }
 });
 
-function addClient() {
+// r102 FIX 6 — A NEW VENUE IS AN INSERT, BY THE OWNER, AND IT IS READ BACK.
+// It used to be saved by dbSaveClient (twice — once here and once by a wrapper at the end of the file),
+// which is a PATCH of ap_clients?slug=eq.<new slug>. That matches NO row for a venue that does not
+// exist yet: the server answered 204, the app said "✓ Saved", and the venue vanished at the next
+// reload (since May; auth-design.md §6 note 5). It is now:
+//   1. refused unless the signed-in login is the OWNER — its own ap_profiles row, read with its own
+//      token (auth-design.md §3: INSERT into ap_clients is the owner's alone);
+//   2. a plain INSERT, which can never overwrite an existing venue;
+//   3. READ BACK by slug, and only then put on this screen.
+let _addClientBusy = false;
+async function addClient() {
   // r98 — a venue created while the database is unreachable lives only in this tab and
   // vanishes on refresh. Refuse rather than mint a ghost the user will count against.
-  if (refuseWriteBackendDown('A new venue')) return;
+  if (refuseWriteBackendDown('A new venue')) return false;
+  if (_addClientBusy) return false;   // a second click while the first is still on its way
   const name=document.getElementById('nc-name').value.trim()||'New Venue';
   const contact=document.getElementById('nc-contact')?document.getElementById('nc-contact').value.trim()||'—':'—';
   const city=document.getElementById('nc-city').value.trim()||'—';
@@ -5677,12 +5706,42 @@ function addClient() {
   const initials=name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
   const palette=['#a78bfa','#fb923c','#38bdf8','#f472b6','#34d399'];
   const color=palette[clients.length%palette.length];
-  clients.push({id:Date.now(),name,contact,city,type,initials,color,variance:'N/A',varStatus:'ok',lastAudit:'Not yet',auditsMonth:0,alert:'No audits yet. Complete the first stocktake to begin.',alertType:'green',stats:{waste:'$0',events:'0',rtn:'$0',staff:'0'},audits:[],prog:[],varRows:[],products:[],auditSessions:[],deliveries:[]});
-  const newC = clients[clients.length-1];
-  dbSaveClient(newC);
-  renderOverview();
-  closeModal('newClientModal');
-  selectClient(newC.id);
+  const newC = {id:Date.now(),name,contact,city,type,initials,color,variance:'N/A',varStatus:'ok',lastAudit:'Not yet',auditsMonth:0,alert:'No audits yet. Complete the first stocktake to begin.',alertType:'green',stats:{waste:'$0',events:'0',rtn:'$0',staff:'0'},audits:[],prog:[],varRows:[],products:[],auditSessions:[],deliveries:[]};
+  const slug = clientSlug(newC);
+  const btn  = document.getElementById('nc-add-btn');
+  const btnText = btn ? btn.textContent : '';
+  _addClientBusy = true;
+  if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
+  try {
+    const own = await authCheckOwner();
+    if (!own.owner) { alert(ownerRefuseText('Adding a venue', own)); return false; }
+    const ins = await DB.insertResult('ap_clients', { slug: slug, data: newC });
+    if (!ins.ok) {
+      reportWriteFailure('New venue "' + name + '"', ins.reason, ins.status, writeFailDetail(ins));
+      alert('VENUE NOT CREATED\n\n"' + name + '" was not created: ' + writeFailReasonText(ins) + '.');
+      return false;
+    }
+    const back = await DB.getResult('ap_clients', '?slug=eq.' + encodeURIComponent(slug) + '&select=slug');
+    if (!back.ok || !Array.isArray(back.rows) || back.rows.length !== 1) {
+      const why = back.ok ? { reason: 'norows', status: back.status } : back;
+      reportWriteFailure('New venue "' + name + '"', why.reason, why.status,
+        'the insert answered, but reading ' + slug + ' back found ' + (back.ok ? back.rows.length + ' rows' : 'no answer'));
+      alert('VENUE NOT CONFIRMED\n\n"' + name + '" could not be read back from the database ('
+        + writeFailReasonText(why) + '), so it has not been put on this screen. Reload before trying '
+        + 'again: it may already exist.');
+      return false;
+    }
+    noteWriteOk();
+    clients.push(newC);
+    renderOverview();
+    closeModal('newClientModal');
+    selectClient(newC.id);
+    showPersistToast('✓ Venue created — ' + name);
+    return true;
+  } finally {
+    _addClientBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = btnText; }
+  }
 }
 
 function deleteProduct(idx) {
@@ -11597,7 +11656,9 @@ async function processDumpFile(file) {
     // Build client list for AI to match against
     const clientList = clients.map(c=>c.name).join(', ');
 
-    const response = await fetchWithTimeout('https://auditpro-proxi.jeremyaibuid.workers.dev', {
+    // r102 — through workerFetch (the signed-in login's token), with the same 25 s timeout it always
+    // had (fetchWithTimeout's default). Error handling unchanged.
+    const response = await workerFetch(WORKER_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -11630,7 +11691,7 @@ For "invoiceTotal" use the printed INVOICE TOTAL (Incl. GST) — the final amoun
           ]
         }]
       })
-    });
+    }, 25000);
 
     if(!response.ok) throw new Error('API error ' + response.status);
     const data    = await response.json();
@@ -12099,9 +12160,9 @@ async function processInvoiceWithAI(file) {
     const isImage = file.type.startsWith('image/');
     const mediaType = isImage ? file.type : 'application/pdf';
 
-    const PROXY_URL = 'https://auditpro-proxi.jeremyaibuid.workers.dev';
-
-    const response = await fetchWithTimeout(PROXY_URL, {
+    // r102 — through workerFetch (the signed-in login's token), with the same 25 s timeout it always
+    // had (fetchWithTimeout's default). Error handling unchanged.
+    const response = await workerFetch(WORKER_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -12160,7 +12221,7 @@ Rules:
           ]
         }]
       })
-    });
+    }, 25000);
 
     if(!response.ok) {
       const err = await response.json().catch(()=>({}));
@@ -13391,13 +13452,15 @@ function isPdfFile(file) {
 let _uploadFails = [];   // [{ slug, rawRef, ref, name, type, size, reason, status, message, file, at }]
 
 function invoiceUploadRetryable(f) {
-  if (f.reason === 'unreachable' || f.reason === 'bad-response') return true;
+  if (f.reason === 'unreachable' || f.reason === 'bad-response' || f.reason === 'signedout') return true;
   if (f.reason === 'http') return ![400, 403, 413, 415].includes(f.status);
   return false;
 }
 
 function invoiceUploadReasonText(f) {
   switch (f.reason) {
+    case 'signedout':
+      return 'you were signed out, so it was not sent. Sign in, then press Retry upload.';
     case 'unreachable':
       return 'the upload service (the Cloudflare Worker) could not be reached — no answer came back'
         + (f.message ? ' (' + f.message + ')' : '') + '.';
@@ -13530,11 +13593,13 @@ async function uploadInvoicePDF(file, invoiceRef, clientSlug) {
   if (file.size > INVOICE_UPLOAD_MAX_BYTES) return fail('too-large');
   let res;
   try {
-    res = await fetchWithTimeout(
+    // r102 — workerFetch adds the signed-in login's token; same 60 s timeout.
+    res = await workerFetch(
       INVOICE_UPLOAD_URL + '?slug=' + encodeURIComponent(slug) + '&ref=' + encodeURIComponent(ref),
       { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: file },
       INVOICE_UPLOAD_TIMEOUT_MS);
   } catch (e) {
+    if (e && e._signedout) return fail('signedout', 0, '');
     return fail('unreachable', 0, (e && e.message) || String(e));
   }
   const body = await res.json().catch(() => null);
@@ -13551,9 +13616,10 @@ async function uploadInvoicePDF(file, invoiceRef, clientSlug) {
   return body.url;
 }
 
-function clientSlug(c) {
-  return c ? String(c.id || c.name || 'client').toLowerCase().replace(/[^a-z0-9]/g,'_') : 'client';
-}
+// r102 FIX 6 — a SECOND clientSlug() used to be defined here: String(c.id || c.name).toLowerCase()…,
+// with NO 'c_' prefix. It never ran. Both were function declarations in the same script, so the LATER
+// one (in the persistence helpers: 'c_' + id) won everywhere, and that is the rule that produced every
+// stored slug, c_1775024388916 included. Deleted, so the file has one definition.
 
 // NB (r100): this has NO caller — no button or onchange reaches it. Kept, and routed through the
 // Worker like the live path, because it is the only "attach a PDF to an existing invoice" code.
@@ -15029,19 +15095,27 @@ async function importByCode() {
   // r98 — the count is safe on the phone. Importing it into a desktop that cannot save
   // would stage it into memory and lose it on refresh, while the phone marks it consumed.
   if (refuseWriteBackendDown('This mobile count')) return;
+  const venue = activeClient;
+  if (!venue) { alert('Select a venue first: a count is imported into the venue you are working on.'); return; }
   closeModal('importCountModal');
 
-  // Try Supabase first
-  // r101 — this was the ONE Supabase caller that kept its own copies of the project URL and
-  // key. A private copy is a key that drifts: rotate SUPABASE_CONFIG and this import path
-  // keeps the old key, then fails on the day that key is switched off. It now reads the one
-  // config, and sends the same value in apikey and Authorization like every other request.
+  // r102 FIX 7 — through the ONE Supabase door (DB.getResult → sbFetch), so it carries the signed-in
+  // login's token, and FILTERED TO THIS VENUE:
+  //   • client_slug = the active venue OR client_slug IS NULL. The null half is a FALLBACK for counts
+  //     from the r101 phone, which does not tag its counts yet (B1 tagged the old ones).
+  //     REMOVE `client_slug.is.null` in B3b (r103), once the phone sends client_slug.
+  //   • newest first, one row. UNIQUE (code) makes that one row today; this stays right when the key
+  //     moves to (client_slug, code) (auth-design.md §5).
+  //   • the answer is CHECKED. A refused or failed request used to read as "Code not found in cloud",
+  //     which sends the user off to recount stock that is sitting safely on the server.
   try {
     showPersistToast('Fetching count from cloud…');
-    const res  = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/ap_mobile_counts?code=eq.${encodeURIComponent(code)}&select=*`, {
-      headers: { 'apikey': SUPABASE_CONFIG.key, 'Authorization': 'Bearer ' + SUPABASE_CONFIG.key }
-    });
-    const data = await res.json();
+    const res = await DB.getResult('ap_mobile_counts',
+      '?code=eq.' + encodeURIComponent(code)
+      + '&or=(client_slug.eq.' + encodeURIComponent(clientSlug(venue)) + ',client_slug.is.null)'
+      + '&order=created_at.desc.nullslast&limit=1&select=*');
+    if (!res.ok) { alert(importByCodeFailText(code, res)); return; }
+    const data = res.rows;
     if(data && data.length > 0) {
       const record = data[0];
       const already = (activeClient?.importedCounts||[]).some(x => x.code === code);
@@ -15059,12 +15133,23 @@ async function importByCode() {
         : `✓ Count imported — ${record.lines} lines from ${record.client}`);
       return;
     } else {
-      showPersistToast('Code not found in cloud — try CSV upload');
+      showPersistToast('Code ' + code + ' not found for ' + (venue.name || 'this venue') + ' — check the code, or try CSV upload');
     }
   } catch(e) {
     console.warn('Supabase fetch failed:', e);
     showPersistToast('Cloud fetch failed — try CSV upload');
   }
+}
+
+// r102 FIX 7 — the ONE wording for a mobile-count lookup that did not get an answer. It is never
+// "not found": the code may well be there.
+function importByCodeFailText(code, res) {
+  const r = res || {};
+  if (r.reason === 'signedout') return signedOutText('Mobile count ' + code);
+  return 'COUNT NOT FETCHED\n\n'
+    + code + ' was NOT looked up: ' + writeFailReasonText(r) + '.\n\n'
+    + 'This is not "code not found". Nothing was imported, and the count is still safe on the phone '
+    + 'and in the cloud. Try again in a moment.';
 }
 
 // r45 — record that a mobile-count code was imported so the import screen can label it
@@ -17035,13 +17120,16 @@ const DB = {
     return true;
   },
 
-  get headers() {
-    return {
-      'Content-Type':  'application/json',
-      'apikey':         SUPABASE_CONFIG.key,
-      'Authorization': 'Bearer ' + SUPABASE_CONFIG.key,
-      'Prefer':        'return=representation',
-    };
+  // r102 — the `headers` getter that sat here sent the PUBLISHABLE KEY as the bearer on every request,
+  // so every request ran as the anonymous role. It is gone. Every request now goes through sbFetch,
+  // whose headers come from sbHeaders: apikey = the publishable key, Authorization = Bearer <the
+  // signed-in login's token>, or no request at all.
+
+  // r102 FIX 5 — the key column of each table: what a write asks to have echoed back.
+  keyCol(table) {
+    return { ap_clients: 'slug', ap_master_products: 'slug', ap_audit_sessions: 'session_id',
+             ap_mobile_counts: 'code', ap_batches: 'id', ap_products: 'id',
+             ap_profiles: 'user_id', ap_memberships: 'user_id' }[table] || 'id';
   },
 
   url(table, params = '') {
@@ -17070,7 +17158,7 @@ const DB = {
   async getResult(table, params = '') {
     if (!this._ready) return { ok:false, rows:null, reason:'notready', status:0, error:null };
     const attempt = async () => {
-      const r = await fetch(this.url(table, params), { headers: this.headers });
+      const r = await sbFetch(this.url(table, params), { headers: {} });
       if (!r.ok) {
         const body = await r.text().catch(() => '');
         const e = new Error(body || ('HTTP ' + r.status));
@@ -17083,6 +17171,8 @@ const DB = {
       try {
         return { ok:true, rows: await attempt(), reason:'ok', status:200, error:null };
       } catch(e) {
+        // r102 — refused LOCALLY because no one is signed in: nothing was sent.
+        if (e && e._signedout) return { ok:false, rows:null, reason:'signedout', status:0, error:e };
         // A thrown _http marker means the server answered. Anything else — a TypeError from
         // fetch itself — means it did not. Never conflate them.
         if (e && e._http) return { ok:false, rows:null, reason:'http', status:e._status||0, error:e };
@@ -17090,7 +17180,7 @@ const DB = {
       }
     };
     let res = await run();
-    if (!res.ok) {
+    if (!res.ok && res.reason !== 'signedout') {
       // Retry once after a short delay — the original reason this retry exists is file://
       // CORS warmup. A second failure is reported with its reason intact, not flattened.
       await new Promise(r => setTimeout(r, 600));
@@ -17111,8 +17201,44 @@ const DB = {
   // r98 FIX 4 — the WRITE side needs the same distinction, and needs it more. A failed read
   // shows the user too little; a failed write lets them believe work is saved when it is not.
   // Same { ok, reason, status } shape as getResult.
-  async upsertResult(table, data) {
+  // r102 FIX 5 — THE ONE WRITE PATH, and a write must PROVE it landed. Every write asks for its rows
+  // back (Prefer: return=representation, the key column only, so the answer stays small) and a write
+  // that changed ZERO rows is a FAILURE, reason 'norows'. Under RLS a blocked UPDATE or DELETE does
+  // not error: it answers 204 — or [] — exactly like a success that changed nothing. The r101 PATCH
+  // asked for return=minimal and treated 204 as saved, so a blocked or misaddressed save said "✓ Saved".
+  // Reasons: 'ok' · 'http' · 'unreachable' · 'signedout' (refused locally, nothing sent) · 'norows' ·
+  // 'notready'. Never throws.
+  async _write(table, method, params, body, prefer) {
     if (!this._ready) return { ok:false, rows:null, reason:'notready', status:0, error:null };
+    const p   = params || '';
+    const url = this.url(table, p + (p.includes('?') ? '&' : '?') + 'select=' + this.keyCol(table));
+    const tag = '[DB.' + method + ']';
+    try {
+      const r = await sbFetch(url, {
+        method:  method,
+        headers: { 'Content-Type': 'application/json', 'Prefer': prefer },
+        body:    body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (!r.ok) {
+        const text = await r.text().catch(() => '');
+        console.error(tag, table, '— http', r.status, text);
+        return { ok:false, rows:null, reason:'http', status:r.status, error:new Error(text) };
+      }
+      const rows = await r.json().catch(() => null);
+      if (!Array.isArray(rows) || rows.length === 0) {
+        console.error(tag, table, '— the database answered ' + r.status + ' but changed NO row', p);
+        return { ok:false, rows: Array.isArray(rows) ? rows : null, reason:'norows', status:r.status,
+                 error:new Error('the database accepted the request but changed no row') };
+      }
+      return { ok:true, rows:rows, reason:'ok', status:r.status, error:null };
+    } catch(e) {
+      if (e && e._signedout) return { ok:false, rows:null, reason:'signedout', status:0, error:e };
+      console.error(tag, table, '— unreachable', e);
+      return { ok:false, rows:null, reason:'unreachable', status:0, error:e };
+    }
+  },
+
+  async upsertResult(table, data) {
     // Each table has a different unique conflict column
     const conflictCol = {
       'ap_clients':         'slug',
@@ -17122,22 +17248,7 @@ const DB = {
       'ap_batches':         null,
     }[table] || 'slug';
     const params = conflictCol ? `?on_conflict=${conflictCol}` : '';
-    try {
-      const r = await fetch(this.url(table, params), {
-        method:  'POST',
-        headers: { ...this.headers, 'Prefer': 'resolution=merge-duplicates,return=representation' },
-        body:    JSON.stringify(data),
-      });
-      if (!r.ok) {
-        const body = await r.text().catch(() => '');
-        console.error('[DB.upsert]', table, '— http', r.status, body);
-        return { ok:false, rows:null, reason:'http', status:r.status, error:new Error(body) };
-      }
-      return { ok:true, rows: await r.json(), reason:'ok', status:r.status, error:null };
-    } catch(e) {
-      console.error('[DB.upsert]', table, '— unreachable', e);
-      return { ok:false, rows:null, reason:'unreachable', status:0, error:e };
-    }
+    return this._write(table, 'POST', params, data, 'resolution=merge-duplicates,return=representation');
   },
 
   // Back-compat wrapper — unchanged contract (rows | null).
@@ -17146,20 +17257,20 @@ const DB = {
     return r.ok ? r.rows : null;
   },
 
+  // r102 FIX 6 — a plain INSERT: no on_conflict, so it can never overwrite a row that already exists
+  // (a duplicate key answers 409 and is reported).
+  async insertResult(table, row) {
+    return this._write(table, 'POST', '', row, 'return=representation');
+  },
+
+  // r102 FIX 5 — PATCH (dbSaveClient / dbSaveProducts). Zero rows changed = failure.
+  async patchResult(table, params, patch) {
+    return this._write(table, 'PATCH', params, patch, 'return=representation');
+  },
+
+  // r102 FIX 5 — DELETE. Zero rows deleted = failure.
   async deleteResult(table, params) {
-    if (!this._ready) return { ok:false, reason:'notready', status:0, error:null };
-    try {
-      const r = await fetch(this.url(table, params), { method: 'DELETE', headers: this.headers });
-      if (!r.ok) {
-        const body = await r.text().catch(() => '');
-        console.error('[DB.delete]', table, '— http', r.status, body);
-        return { ok:false, reason:'http', status:r.status, error:new Error(body) };
-      }
-      return { ok:true, reason:'ok', status:r.status, error:null };
-    } catch(e) {
-      console.error('[DB.delete]', table, '— unreachable', e);
-      return { ok:false, reason:'unreachable', status:0, error:e };
-    }
+    return this._write(table, 'DELETE', params, undefined, 'return=representation');
   },
 
   async delete(table, params) {
@@ -17242,62 +17353,458 @@ function clientSlug(client) {
 //       fire-and-forget call sites that is 25 unhandled rejections and no user-visible sign.
 // It now resolves in every case and reports honestly. `.catch()` on the one call site that
 // uses it (the seq backfill) stays valid — catch on a resolved promise is a no-op.
+// r102 FIX 5 — and a 204 was not proof either. It is now DB.patchResult: the signed-in login's token,
+// the changed row asked back, and ZERO rows changed reported as a failure. That is the case that said
+// "✓ Saved" for every new venue since May (a PATCH of a slug no row has; FIX 6).
 async function dbSaveClient(client) {
   if (!DB._ready) return false;
   const slug = clientSlug(client);
-  try {
-    const r = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/ap_clients?slug=eq.${encodeURIComponent(slug)}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'apikey': SUPABASE_CONFIG.key,
-        'Authorization': 'Bearer ' + SUPABASE_CONFIG.key,
-        'Prefer': 'return=minimal'
-      },
-      body: JSON.stringify({ data: client }),
-    });
-    if (r.ok || r.status === 204) { noteWriteOk(); showPersistToast('✓ Saved'); return true; }
-    const err = await r.text().catch(() => '');
-    reportWriteFailure('Venue data for ' + ((client && client.name) || slug), 'http', r.status, err);
-    return false;
-  } catch(e) {
-    reportWriteFailure('Venue data for ' + ((client && client.name) || slug), 'unreachable', 0, String(e));
-    return false;
-  }
+  const what = 'Venue data for ' + ((client && client.name) || slug);
+  const res  = await DB.patchResult('ap_clients', '?slug=eq.' + encodeURIComponent(slug), { data: client });
+  if (res.ok) { noteWriteOk(); showPersistToast('✓ Saved'); return true; }
+  reportWriteFailure(what, res.reason, res.status,
+    res.reason === 'norows' ? 'no ap_clients row changed for slug ' + slug : writeFailDetail(res));
+  return false;
 }
 
 // Save all products for a client — PATCH existing ap_clients row
 async function dbSaveProducts(client) {
   if (!DB._ready) { showPersistToast('⚠ DB not connected'); return; }
   const slug = clientSlug(client);
-  try {
-    const r = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/ap_clients?slug=eq.${encodeURIComponent(slug)}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'apikey': SUPABASE_CONFIG.key,
-        'Authorization': 'Bearer ' + SUPABASE_CONFIG.key,
-        'Prefer': 'return=minimal'
-      },
-      body: JSON.stringify({ data: client }),
-    });
-    if(r.ok || r.status === 204) {
-      noteWriteOk();
-      showPersistToast('✓ ' + (client.products||[]).length + ' products saved');
-      return true;
+  // r102 FIX 5 — DB.patchResult, as dbSaveClient: the user's token, and zero rows changed = failure.
+  const res  = await DB.patchResult('ap_clients', '?slug=eq.' + encodeURIComponent(slug), { data: client });
+  if(res.ok) {
+    noteWriteOk();
+    showPersistToast('✓ ' + (client.products||[]).length + ' products saved');
+    return true;
+  }
+  // r98 — this function already DETECTED its failures; what it lacked was a surface that
+  // outlives 1.8 seconds. A transient toast is the wrong place to tell someone their
+  // catalogue did not save.
+  reportWriteFailure('Product catalogue (' + (client.products||[]).length + ' products)',
+                     res.reason, res.status,
+                     (res.reason === 'norows' ? 'no ap_clients row changed' : writeFailDetail(res)) + ' | slug: ' + slug);
+  return false;
+}
+
+// ══ r102 (B3a) — SIGN-IN ═════════════════════════════════════════════════════════════════
+// The desktop now signs in with a Supabase Auth login (email + password) and sends THAT LOGIN'S
+// access token on every request, so the Worker (B4) and the table policies (B5) can later decide by
+// who is asking. Nothing depends on it yet: every table still has its allow-all policy and the Worker
+// only logs. The design is docs/auth-design.md, which is the authority.
+//
+// supabase-js (loaded in <head>, pinned and integrity-checked) is used for AUTH ONLY: sign-in, the
+// stored session, its refresh, sign-out. Every DATA request is still hand-written fetch, through one
+// door each:
+//
+//   sbAccessToken()              the signed-in login's access token, or null — never the key.
+//   sbHeaders(extra)             the ONE Supabase header builder: apikey = the publishable key,
+//                                Authorization = Bearer <the user's token>. NULL with no session.
+//   sbFetch(url, init)           the ONE Supabase fetch. No token → refused LOCALLY (nothing is sent)
+//                                and the app enters the signed-out state. A 401 → one refresh and one
+//                                retry; if that fails → signed out.
+//   workerFetch(url, init[, ms]) the ONE Worker fetch: the user's bearer, and no apikey (the Worker
+//                                needs none). A 401 whose body says token_expired → one refresh, one retry.
+//
+// The publishable key is NEVER the bearer. A data request cannot be built without a user token, and
+// supabase-js's own token requests go through authFetch, which removes the "Bearer <publishable key>"
+// supabase-js adds by default. Measured 25 Nov 2026: the token endpoint answers identically without
+// it (bogus credentials → HTTP 400 invalid_credentials; bogus refresh token → 400 validation_failed).
+//
+// The session lives where supabase-js keeps it by default: localStorage, key
+// sb-<project ref>-auth-token. It is the first thing the DESKTOP keeps in localStorage. It survives a
+// reload and refreshes itself before it expires.
+
+const WORKER_URL = 'https://auditpro-proxi.jeremyaibuid.workers.dev';   // the Anthropic proxy (B2+)
+
+let _sb             = null;   // the supabase-js client — AUTH ONLY, never a data call
+let _authUser       = null;   // { id, email } of the signed-in login
+let _authLastUserId = null;   // the last login that signed in, kept across a sign-out
+let _authSignedOut  = null;   // null = not decided yet · false = signed in · { reason, at } = signed out
+let _authBooted     = false;  // the first data load has been started for a signed-in login
+let _authSigningOut = false;  // the user pressed Sign out; the page is about to reload
+let _authRefreshing = null;   // the ONE refresh in flight, shared by every request that hit a 401
+
+function authIsSignedOut() { return !!_authSignedOut; }
+
+// ── the ONE wording (the r80 noOpenPeriodText / r98 dbDownText pattern) ────────────────────────
+function signedOutShort() {
+  return 'You are signed out — nothing will load or save until you sign in.';
+}
+function signedOutText(what) {
+  return 'YOU ARE SIGNED OUT\n\n'
+    + (what ? what + ' cannot be saved: ' : '')
+    + 'the app sends nothing to the database until you sign in.\n\n'
+    + 'Press "Sign in" in the red banner at the top of the screen. Your venues, products and counts '
+    + 'are safe on the server — this is not an empty account.';
+}
+function authSignedOutError() {
+  const e = new Error(signedOutShort());
+  e._signedout = true;
+  return e;
+}
+// A renewal that could not REACH Supabase is a network failure, not a sign-out: the stored login is
+// still good, and calling it "signed out" would send the user for their password when all they need
+// is the connection back. It is classed exactly like a failed fetch ('unreachable').
+function authNetError(e) {
+  return new TypeError('Could not reach Supabase to renew the sign-in' + (e && e.message ? ': ' + e.message : ''));
+}
+function authIsNetFailure(err) { return !!(err && err.name === 'AuthRetryableFetchError'); }
+
+// r102 FIX 3 / FIX 4 — the ONE refusal for a write attempted while signed out. TRUE = refused (the r80
+// refuseWriteNoOpenPeriod / r98 refuseWriteBackendDown convention); refuseWriteBackendDown calls it
+// first, so every entry point guarded since r98 gets it.
+function refuseWriteSignedOut(what) {
+  if (!authIsSignedOut()) return false;
+  alert(signedOutText(what));
+  console.warn('[AuditPro] r102 — write refused, signed out:', what);
+  return true;
+}
+
+// ── supabase-js's own requests (sign-in, refresh, sign-out) ──────────────────────────────────
+// supabase-js sends "Authorization: Bearer <publishable key>" on the requests that carry no user
+// token (the password and refresh grants). That header is removed here; nothing else is touched.
+function authFetch(input, init) {
+  const o = Object.assign({}, init || {});
+  const h = new Headers(o.headers || {});
+  if (h.get('Authorization') === 'Bearer ' + SUPABASE_CONFIG.key) h.delete('Authorization');
+  o.headers = h;
+  return fetch(input, o);
+}
+
+function authInitClient() {
+  if (_sb) return true;
+  const lib = (typeof supabase !== 'undefined' && supabase && typeof supabase.createClient === 'function') ? supabase : null;
+  if (!lib || !SUPABASE_CONFIG.url || !SUPABASE_CONFIG.key) return false;
+  _sb = lib.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.key, {
+    auth:   { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+    global: { fetch: authFetch },
+  });
+  _sb.auth.onAuthStateChange((event, session) => {
+    // Deliberately synchronous: supabase-js warns that awaiting its own calls in here can deadlock.
+    if (session && session.user) _authUser = { id: session.user.id, email: session.user.email || '' };
+    if (event === 'SIGNED_OUT' && !_authSigningOut) {
+      // The stored login ENDED without the user asking — its refresh token expired or was revoked,
+      // or another tab signed out. Loudly.
+      _authUser = null;
+      enterSignedOut('session_ended');
     }
-    const err = await r.text().catch(() => '');
-    // r98 — this function already DETECTED its failures; what it lacked was a surface that
-    // outlives 1.8 seconds. A transient toast is the wrong place to tell someone their
-    // catalogue did not save.
-    reportWriteFailure('Product catalogue (' + (client.products||[]).length + ' products)',
-                       'http', r.status, err + ' | slug: ' + slug);
-    return false;
-  } catch(e) {
-    reportWriteFailure('Product catalogue (' + ((client.products||[]).length) + ' products)',
-                       'unreachable', 0, String(e));
+    renderAuthStatus();
+  });
+  return true;
+}
+
+// The ONE way into the signed-out state. Idempotent: the first reason is the one kept.
+function enterSignedOut(reason) {
+  if (authIsSignedOut()) return;
+  _authSignedOut = { reason: reason || 'signed_out', at: Date.now() };
+  console.warn('[AuditPro] r102 — SIGNED OUT (' + _authSignedOut.reason + '). Nothing is loaded from or '
+    + 'saved to the database until you sign in.');
+  renderDbDownBanner();
+  renderDbStatus();
+  renderAuthStatus();
+  // Mid-session, with data already on screen, the sign-in card opens by itself so an expired login
+  // cannot be missed. It can be closed; the banner stays. At boot, authBoot opens it.
+  if (_authBooted) showSignInScreen();
+}
+
+function authSignedIn(session) {
+  const id = session.user.id;
+  const switched = _authBooted && !!_authLastUserId && _authLastUserId !== id;
+  _authUser       = { id: id, email: session.user.email || '' };
+  _authLastUserId = id;
+  _authSignedOut  = false;
+  console.log('[AuditPro] r102 — signed in as ' + (_authUser.email || _authUser.id));
+  hideSignInScreen();
+  renderDbDownBanner();
+  renderDbStatus();
+  renderAuthStatus();
+  // A DIFFERENT login mid-session: start clean, so nothing loaded for the previous login stays on
+  // screen or rides along in the next save.
+  if (switched) { location.reload(); return; }
+  // The SAME login again (its session had ended): carry on. Nothing is reloaded, so an edit refused
+  // while signed out is still in memory, and lands with the next save of that venue.
+  if (!_authBooted) { _authBooted = true; dbLoadAll(); }
+}
+
+async function authBoot() {
+  if (!DB._ready) return;
+  if (!authInitClient()) {
+    enterSignedOut('library_missing');
+    showSignInScreen('The sign-in library did not load: no connection, or the file failed its integrity '
+      + 'check. Nothing can be loaded or saved. Check the connection, then reload the page.');
+    return;
+  }
+  let session = null, note = '';
+  try {
+    const r = await _sb.auth.getSession();
+    session = r && r.data ? r.data.session : null;
+    if (!session && r && r.error && authIsNetFailure(r.error)) {
+      note = 'Your sign-in could not be renewed because Supabase could not be reached. Check the '
+        + 'connection, then reload — or sign in again.';
+    }
+  } catch (e) {
+    console.error('[AuditPro] r102 — reading the stored sign-in failed:', e);
+  }
+  if (session && session.access_token && session.user) { authSignedIn(session); return; }
+  enterSignedOut('no_session');
+  showSignInScreen(note);
+}
+
+// ── the token, the headers, the two doors ────────────────────────────────────────────────────
+async function sbAccessToken() {
+  if (authIsSignedOut() || !_sb) return null;
+  let r;
+  try { r = await _sb.auth.getSession(); }
+  catch (e) { throw authNetError(e); }
+  if (r && r.error && authIsNetFailure(r.error)) throw authNetError(r.error);
+  const t = r && r.data && r.data.session ? r.data.session.access_token : null;
+  return (typeof t === 'string' && t !== '' && t !== SUPABASE_CONFIG.key) ? t : null;
+}
+
+// r102 FIX 2 — the ONE Supabase header builder. NULL — never the publishable key as a fallback — when
+// no one is signed in. `extra` may add Content-Type / Prefer; it can never replace apikey or
+// Authorization, which are written last.
+async function sbHeaders(extra) {
+  const token = await sbAccessToken();
+  if (!token) return null;
+  return Object.assign({}, extra || {}, {
+    'apikey':        SUPABASE_CONFIG.key,
+    'Authorization': 'Bearer ' + token,
+  });
+}
+
+// One refresh, shared by every request that hit a 401 at the same moment.
+// → 'ok' | 'failed' (the login is over) | 'network' (Supabase Auth could not be reached).
+function authRefreshOnce(staleToken) {
+  if (!_sb) return Promise.resolve('failed');
+  if (!_authRefreshing) {
+    _authRefreshing = (async () => {
+      let r = null;
+      try { r = await _sb.auth.refreshSession(); } catch (e) { return 'network'; }
+      if (r && !r.error && r.data && r.data.session && r.data.session.access_token) return 'ok';
+      if (r && r.error && authIsNetFailure(r.error)) return 'network';
+      // Another tab may have refreshed first, in which case supabase-js discards this refresh. A NEWER
+      // token in storage is a success, not a sign-out.
+      try {
+        const s = await _sb.auth.getSession();
+        const t = s && s.data && s.data.session ? s.data.session.access_token : null;
+        if (t && t !== staleToken) return 'ok';
+      } catch (e) { /* fall through */ }
+      return 'failed';
+    })().then(out => { _authRefreshing = null; return out; });
+  }
+  return _authRefreshing;
+}
+
+// r102 FIX 2 / FIX 4 — the ONE Supabase fetch. Every request to /rest/v1 goes through here.
+async function sbFetch(url, init) {
+  const send = async () => {
+    const headers = await sbHeaders(init && init.headers);
+    if (!headers) { enterSignedOut('no_session'); throw authSignedOutError(); }
+    const r = await fetch(url, Object.assign({}, init || {}, { headers: headers }));
+    return { r: r, token: headers['Authorization'].slice(7) };
+  };
+  let a = await send();
+  if (a.r.status !== 401) return a.r;
+  console.warn('[AuditPro] r102 — Supabase answered 401; renewing the sign-in once and retrying once:',
+    await a.r.clone().text().catch(() => ''));
+  const renewed = await authRefreshOnce(a.token);
+  if (renewed === 'network') throw authNetError(null);
+  if (renewed !== 'ok') { enterSignedOut('refresh_failed'); throw authSignedOutError(); }
+  a = await send();
+  if (a.r.status !== 401) return a.r;
+  console.error('[AuditPro] r102 — still 401 with a freshly renewed sign-in:', await a.r.clone().text().catch(() => ''));
+  enterSignedOut('rejected_after_refresh');
+  throw authSignedOutError();
+}
+
+// B4 will answer an expired token with 401 and { error: 'token_expired' } (docs/auth-design.md §7).
+async function workerSaysTokenExpired(r) {
+  const b = await r.clone().json().catch(() => null);
+  return !!(b && b.error === 'token_expired');
+}
+
+// r102 FIX 3 — the ONE Worker fetch: the four AI call sites and the /invoice-pdf upload. With a third
+// argument it times out like fetchWithTimeout (the three callers that used it keep exactly their old
+// timeouts); without one it is a plain fetch, as the two AI calls that used plain fetch always were.
+async function workerFetch(url, init, timeoutMs) {
+  const timed = arguments.length >= 3;
+  const send = async () => {
+    const token = await sbAccessToken();
+    if (!token) { enterSignedOut('no_session'); throw authSignedOutError(); }
+    const o = Object.assign({}, init || {}, {
+      headers: Object.assign({}, (init && init.headers) || {}, { 'Authorization': 'Bearer ' + token }),
+    });
+    return { r: timed ? await fetchWithTimeout(url, o, timeoutMs) : await fetch(url, o), token: token };
+  };
+  let a = await send();
+  if (a.r.status === 401 && await workerSaysTokenExpired(a.r)) {
+    const renewed = await authRefreshOnce(a.token);
+    if (renewed === 'network') throw authNetError(null);
+    if (renewed !== 'ok') { enterSignedOut('refresh_failed'); throw authSignedOutError(); }
+    a = await send();
+  }
+  return a.r;
+}
+
+// ── the owner check — ONE helper for every owner-only action (FIX 6 addClient, FIX 8 backup) ─────
+// Read with the user's OWN token from ap_profiles, whose B1 policy shows a login only its own row
+// (the owner reads all). Anything but exactly one row with is_owner === true is "not the owner".
+async function authCheckOwner() {
+  const u = _authUser;
+  if (!u || !u.id || authIsSignedOut()) return { owner: false, reason: 'signedout', status: 0, email: '' };
+  const res = await DB.getResult('ap_profiles', '?user_id=eq.' + encodeURIComponent(u.id) + '&select=is_owner');
+  if (!res.ok) return { owner: false, reason: res.reason, status: res.status || 0, email: u.email };
+  const rows = Array.isArray(res.rows) ? res.rows : [];
+  return { owner: rows.length === 1 && !!rows[0] && rows[0].is_owner === true,
+           reason: 'ok', status: res.status || 0, email: u.email };
+}
+function ownerRefuseText(action, own) {
+  const o = own || {};
+  if (o.reason === 'signedout') {
+    return 'YOU ARE SIGNED OUT\n\n' + action + ' needs the owner to be signed in, and no one is. '
+      + 'Press "Sign in" in the red banner at the top of the screen. Nothing was changed.';
+  }
+  if (o.reason === 'ok') {
+    return 'ONLY THE OWNER CAN DO THIS\n\n' + action + ' is for the owner login only. You are signed in as '
+      + (o.email || 'a login') + ', which is not the owner. Nothing was changed.';
+  }
+  return 'COULD NOT CHECK WHO YOU ARE\n\n' + action + ' is for the owner login only, and the app could not '
+    + 'confirm that ' + (o.email || 'this login') + ' is the owner: ' + writeFailReasonText(o)
+    + '. Nothing was changed — try again.';
+}
+
+// The human reading of a DB-layer result that did not land, for the alerts that need one.
+function writeFailReasonText(res) {
+  const r = res || {};
+  if (r.reason === 'signedout')   return 'you are signed out, so nothing was sent';
+  if (r.reason === 'norows')      return 'the database accepted the request but changed NO row (the row was not found, or this login may not change it)';
+  if (r.reason === 'http')        return 'the database refused it (HTTP ' + (r.status || '?') + ')';
+  if (r.reason === 'unreachable') return 'the database could not be reached, so no connection was made';
+  if (r.reason === 'notready')    return 'the database is not configured in this browser';
+  return 'it failed (' + (r.reason || 'unknown') + ')';
+}
+function writeFailDetail(res) { return String((res && res.error && res.error.message) || ''); }
+
+// ── the sign-in card ─────────────────────────────────────────────────────────────────────────
+// Email + password only. No sign-up anywhere (public sign-up is OFF in Supabase), and no password
+// reset in this build — a follow-up. The card sits UNDER the red banner (z-index 9999 vs 10000), so
+// the banner's signed-out line stays visible above it.
+function showSignInScreen(note) {
+  let o = document.getElementById('auth-screen');
+  if (!o) {
+    o = document.createElement('div');
+    o.id = 'auth-screen';
+    o.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(8,9,12,0.88);display:flex;'
+      + 'align-items:center;justify-content:center;padding:60px 16px 16px;overflow-y:auto;';
+    o.innerHTML = ''
+      + '<form id="auth-form" onsubmit="authSubmitSignIn(event); return false;" '
+      +   'style="background:var(--bg2);border:1px solid var(--border2);border-radius:16px;padding:28px;width:100%;max-width:380px;">'
+      + '<div style="font-family:var(--font-display);font-size:24px;color:var(--text);margin-bottom:4px;">Jeremyaibuild</div>'
+      + '<div style="font-size:13px;color:var(--text2);margin-bottom:18px;line-height:1.5;">Sign in to load your venues. '
+      +   'Nothing is loaded or saved until you do.</div>'
+      + '<div id="auth-note" style="display:none;font-size:12px;color:var(--amber);background:rgba(240,192,64,0.08);'
+      +   'border:1px solid rgba(240,192,64,0.35);border-radius:8px;padding:9px 11px;margin-bottom:14px;line-height:1.5;"></div>'
+      + '<div class="form-group"><label for="auth-email">Email</label>'
+      +   '<input type="email" id="auth-email" name="email" autocomplete="username" required></div>'
+      + '<div class="form-group"><label for="auth-password">Password</label>'
+      +   '<input type="password" id="auth-password" name="password" autocomplete="current-password" required></div>'
+      + '<div id="auth-msg" role="alert" style="min-height:18px;font-size:12px;color:var(--red);margin:2px 0 10px;line-height:1.45;"></div>'
+      + '<button type="submit" id="auth-submit" class="btn btn-primary" style="width:100%;padding:11px;">Sign in</button>'
+      + '<button type="button" id="auth-close" class="btn btn-secondary" onclick="hideSignInScreen()" '
+      +   'style="width:100%;padding:9px;margin-top:8px;display:none;">Not now (nothing will save)</button>'
+      + '<div style="font-size:11px;color:var(--text3);margin-top:14px;line-height:1.5;">There is no sign-up here. '
+      +   'A forgotten password is reset by the owner in the Supabase dashboard (Authentication → Users).</div>'
+      + '</form>';
+    document.body.appendChild(o);
+  }
+  const n = document.getElementById('auth-note');
+  if (n) { n.textContent = note || ''; n.style.display = note ? 'block' : 'none'; }
+  const close = document.getElementById('auth-close');
+  if (close) close.style.display = _authBooted ? 'block' : 'none';
+  o.style.display = 'flex';
+  setTimeout(() => {
+    const em = document.getElementById('auth-email');
+    const target = (em && em.value) ? document.getElementById('auth-password') : em;
+    if (target && target.focus) target.focus();
+  }, 50);
+}
+function hideSignInScreen() {
+  const o = document.getElementById('auth-screen');
+  if (o) o.style.display = 'none';
+}
+
+async function authSubmitSignIn(ev) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  const emailEl = document.getElementById('auth-email');
+  const pwEl    = document.getElementById('auth-password');
+  const msg     = document.getElementById('auth-msg');
+  const btn     = document.getElementById('auth-submit');
+  const say = t => { if (msg) msg.textContent = t; };
+  const email    = String((emailEl && emailEl.value) || '').trim();
+  const password = String((pwEl && pwEl.value) || '');
+  if (!email || !password) { say('Enter your email and password.'); return false; }
+  if (!authInitClient()) { say('The sign-in library did not load. Check the connection, then reload the page.'); return false; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Signing in…'; }
+  say('');
+  let r;
+  try { r = await _sb.auth.signInWithPassword({ email: email, password: password }); }
+  catch (e) { r = { data: null, error: e }; }
+  if (btn) { btn.disabled = false; btn.textContent = 'Sign in'; }
+  const session = r && r.data ? r.data.session : null;
+  if ((r && r.error) || !session || !session.user || !session.access_token) {
+    say(authSignInErrorText(r && r.error));
     return false;
   }
+  if (pwEl) pwEl.value = '';
+  authSignedIn(session);
+  return true;
+}
+function authSignInErrorText(err) {
+  if (!err) return 'Sign-in did not return a session. Try again.';
+  if (authIsNetFailure(err)) return 'Could not reach the sign-in server. Check the connection and try again.';
+  if (err.code === 'invalid_credentials' || /invalid login credentials/i.test(err.message || '')) {
+    return 'That email and password do not match a login.';
+  }
+  return 'Sign-in failed: ' + (err.message || String(err));
+}
+
+// ── the sidebar line, and sign-out ───────────────────────────────────────────────────────────
+function renderAuthStatus() {
+  const el = document.getElementById('auth-status');
+  if (!el) return;
+  const link = 'background:none;border:none;padding:0;font-size:11px;color:var(--accent);cursor:pointer;'
+    + 'text-decoration:underline;font-family:var(--font-ui);';
+  if (_authUser && _authSignedOut === false) {
+    const who = rptEsc(_authUser.email || _authUser.id);
+    el.innerHTML = '<div style="font-size:11px;color:var(--text3);line-height:1.5;overflow:hidden;text-overflow:ellipsis;'
+      + 'white-space:nowrap;" title="' + who + '">Signed in as <span style="color:var(--text2);">' + who + '</span></div>'
+      + '<button onclick="authSignOut()" style="' + link + '">Sign out</button>';
+  } else if (authIsSignedOut()) {
+    el.innerHTML = '<span style="font-size:11px;color:var(--amber);">Signed out</span> '
+      + '<button onclick="showSignInScreen()" style="' + link + 'margin-left:6px;">Sign in</button>';
+  } else {
+    el.innerHTML = '';
+  }
+}
+
+async function authSignOut() {
+  if (_dbSaveFail && !confirm('A change has NOT been saved (' + (_dbSaveFail.what || 'see the red banner')
+      + ').\n\nSigning out reloads the page, and that change is then lost. Sign out anyway?')) return false;
+  _authSigningOut = true;
+  if (_sb) {
+    // scope 'local' = this browser only: a phone or another computer stays signed in. In 2.118.0
+    // supabase-js removes the stored login even when its logout request fails (read in the bundle).
+    try { await _sb.auth.signOut({ scope: 'local' }); }
+    catch (e) { console.warn('[AuditPro] r102 — the sign-out request failed:', e); }
+    // Belt and braces: whatever happened above, the stored login must not survive the reload.
+    try { if (_sb.auth.storageKey && typeof localStorage !== 'undefined') localStorage.removeItem(_sb.auth.storageKey); }
+    catch (e) { /* storage blocked — nothing was stored then */ }
+  }
+  // Reloading is the only way to be sure nothing loaded for this login stays in the tab.
+  location.reload();
+  return true;
 }
 
 // ─── AUDIT SESSION IDENTITY (STAGE 0, r54) ────────
@@ -17572,6 +18079,9 @@ function purgeGhostPurchases() {
 
 async function dbLoadAll() {
   if (!DB._ready) return false;
+  // r102 — nothing is read until someone is signed in. sbFetch would refuse every read anyway; this
+  // stops a "Loading your data…" banner flashing up for a load that cannot happen.
+  if (authIsSignedOut()) { renderDbDownBanner(); return false; }
   showLoadingBanner(true);
   try {
     // Load master product catalogue first
@@ -17586,6 +18096,14 @@ async function dbLoadAll() {
     // must not report success. Previously a null here simply skipped the block and the load
     // ran on to `return true`.
     const clientsRes = await DB.getResult('ap_clients', '?order=id.asc');
+    if (!clientsRes.ok && clientsRes.reason === 'signedout') {
+      // r102 — the login ended mid-load. That is not "the database is unreachable": the signed-out
+      // banner is already up, and nothing was sent.
+      console.warn('[AuditPro] LOAD STOPPED — signed out. Nothing was read.');
+      showLoadingBanner(false);
+      renderDbDownBanner();
+      return false;
+    }
     if (!clientsRes.ok) {
       _dbDown = { reason: clientsRes.reason, status: clientsRes.status, at: Date.now() };
       console.error('[AuditPro] LOAD FAILED — ap_clients did not answer (' + clientsRes.reason
@@ -17808,7 +18326,8 @@ function dbDownShort() {
 // rather than inventing a new one.
 function renderDbDownBanner() {
   let b = document.getElementById('db-down-banner');
-  const show = dbIsDown() || !!_dbSaveFail;
+  const signedOut = authIsSignedOut();   // r102 — the signed-out state uses this same banner
+  const show = signedOut || dbIsDown() || !!_dbSaveFail;
   if (!show) { if (b) b.remove(); return; }
   if (!b) {
     b = document.createElement('div');
@@ -17817,6 +18336,16 @@ function renderDbDownBanner() {
       + 'border-bottom:1px solid rgba(240,80,80,0.45);padding:10px 20px;font-size:13px;color:#ffb4b4;'
       + 'font-weight:600;display:flex;align-items:center;gap:14px;justify-content:center;flex-wrap:wrap;';
     document.body.appendChild(b);
+  }
+  // r102 FIX 4 — SIGNED OUT outranks everything: until someone signs in, nothing is sent at all, so
+  // neither "unreachable" nor "a save failed" would be the true reason.
+  if (signedOut) {
+    b.innerHTML = '<span style="max-width:900px;line-height:1.45;">⚠ ' + signedOutShort()
+      + (_dbSaveFail && _dbSaveFail.what ? ' A change was NOT saved (' + rptEsc(String(_dbSaveFail.what)) + ').' : '')
+      + '</span>'
+      + '<button onclick="showSignInScreen()" style="padding:5px 14px;border-radius:6px;background:rgba(240,80,80,0.22);'
+      + 'border:1px solid rgba(240,80,80,0.5);color:#ffd4d4;font-size:12px;font-weight:700;cursor:pointer;">Sign in</button>';
+    return;
   }
   const msg = dbIsDown()
     ? '⚠ ' + dbDownShort() + ' This is NOT an empty account — the database could not be reached.'
@@ -17863,6 +18392,11 @@ function reportWriteFailure(what, reason, status, detail) {
 // Same convention as r80 refuseWriteNoOpenPeriod and r89's uniqueness refusals:
 // returns TRUE when it refused and the caller must stop.
 function refuseWriteBackendDown(what) {
+  // r102 FIX 4 — the ONE refusal now also refuses while SIGNED OUT, with the signed-out wording. Every
+  // entry point that calls it (addClient, saveProduct, saveBulkCostPrices, applyInvoiceToProducts,
+  // saveStockAdjustment, importByCode, finaliseStocktake, rolloverPeriod, deleteClient) refuses
+  // exactly as it does for an unreachable database: before it changes anything.
+  if (refuseWriteSignedOut(what)) return true;
   if (!dbIsDown()) return false;
   alert(dbDownText(what));
   console.warn('[AuditPro] r98 — write refused, database unreachable:', what);
@@ -17897,9 +18431,9 @@ function dbDownNoticeHTML(full) {
 // from the server, REFUSING rather than writing a partial file, and taken AUTOMATICALLY at
 // the one moment a period stops being editable and becomes permanent history.
 
-const BACKUP_SCHEMA_VERSION = 1;
+const BACKUP_SCHEMA_VERSION = 2;   // r102: + ap_profiles, ap_memberships (schema 1 readers still work)
 
-// ── THE FOUR TABLES dbLoadAll READS, and therefore the four a backup must carry. Verified
+// ── THE FOUR TABLES dbLoadAll READS (+ r102's two auth tables, below), and therefore what a backup must carry. Verified
 // against dbLoadAll, which reads ap_master_products, ap_clients, ap_audit_sessions and
 // ap_batches — in that order — and nothing else.
 //
@@ -17909,11 +18443,17 @@ const BACKUP_SCHEMA_VERSION = 1;
 // September's openDate had to be corrected in BOTH stores, because patching only the client
 // copy let the stale table value win at the next load. A backup that captured one copy would
 // therefore be a backup of a venue that cannot be reproduced.
+//
+// r102 (B3a) — plus the two AUTH tables B1 added. Who may do what is part of the account now: a
+// project rebuilt without them has no owner, so once B5 locks the tables nobody could see anything.
+// `order` is per table because those two have no `id` column.
 const BACKUP_TABLES = [
-  { table: 'ap_clients',         why: 'venues — products, auditSessions (client copy), deliveries, invoiceArchive, recipes, suppliers, sales, wasteRows, importedCounts, _salesBlacklist, info' },
-  { table: 'ap_audit_sessions',  why: 'audit periods — opening/purchases/sales/closing/varRows/amendments. THIS is the copy that wins at load, overwriting the client copy.' },
-  { table: 'ap_master_products', why: 'shared master catalogue — the single source of truth for density' },
-  { table: 'ap_batches',         why: 'cocktail batches' },
+  { table: 'ap_clients',         order: 'id.asc', why: 'venues — products, auditSessions (client copy), deliveries, invoiceArchive, recipes, suppliers, sales, wasteRows, importedCounts, _salesBlacklist, info' },
+  { table: 'ap_audit_sessions',  order: 'id.asc', why: 'audit periods — opening/purchases/sales/closing/varRows/amendments. THIS is the copy that wins at load, overwriting the client copy.' },
+  { table: 'ap_master_products', order: 'id.asc', why: 'shared master catalogue — the single source of truth for density' },
+  { table: 'ap_batches',         order: 'id.asc', why: 'cocktail batches' },
+  { table: 'ap_profiles',        order: 'user_id.asc', why: 'r102 — the logins the app knows: user_id, email (a display copy), is_owner. Written only through the SQL Editor (B1).' },
+  { table: 'ap_memberships',     order: 'user_id.asc,client_slug.asc', why: 'r102 — who works at which venue: user_id, client_slug, role (auditor | client). Written only through the SQL Editor (B1).' },
 ];
 
 // Stated in the header rather than left to be discovered by whoever eventually needs it. A
@@ -17924,6 +18464,7 @@ const BACKUP_NOT_INCLUDED = [
   'ap_mobile_counts — the mobile-to-desktop count handoff. Transient by design: a count is staged there under a session code, imported into a period, and thereafter lives in that period. It also remains on the phone in localStorage until the next audit.',
   'ap_products — legacy/unused. It holds no live data; it appears only in the bootstrap SQL.',
   'API keys. No key of any kind is written into this file.',
+  'Supabase Auth itself (auth.users — passwords, sign-in history). It cannot be read through the REST API. ap_profiles and ap_memberships refer to it by user_id, so a restore into a NEW project must re-create the same logins first.',
 ];
 
 // The Supabase project ref, from the configured URL — https://<ref>.supabase.co. Recorded so
@@ -18012,7 +18553,7 @@ async function fetchBackupTables() {
   const failed = [];
   // for...of with await — forEach would not sequence these (pitfall #3).
   for (const spec of BACKUP_TABLES) {
-    const res = await DB.getResult(spec.table, '?order=id.asc');
+    const res = await DB.getResult(spec.table, '?order=' + (spec.order || 'id.asc'));
     if (!res || !res.ok) {
       failed.push({ table: spec.table, reason: (res && res.reason) || 'unknown', status: (res && res.status) || 0 });
       continue;
@@ -18031,6 +18572,7 @@ function backupRefuseText(failed, trigger) {
       f.reason === 'unreachable' ? 'could not be reached at all — no connection was made'
     : f.reason === 'http'        ? 'the database answered with an error (' + (f.status || '?') + ')'
     : f.reason === 'notready'    ? 'the database is not configured in this browser'
+    : f.reason === 'signedout'   ? 'you are signed out, so nothing was read'
     :                              'the read failed (' + f.reason + ')'
   )).join('\n');
   return 'BACKUP NOT WRITTEN\n\n'
@@ -18110,7 +18652,7 @@ function buildBackupBundle(fetched, trigger, closedPeriodLabel) {
     venues:    venues,
     notIncluded: BACKUP_NOT_INCLUDED,
     sensitive: 'ap_clients[].data.info can hold site credentials entered on the Client info page (WiFi password, alarm code, safe code — the ones marked sensitive). Store this file accordingly.',
-    restore:   'There is deliberately NO restore button in the app (r99): a bad restore is worse than no backup. To restore, upsert these rows back with the SERVICE ROLE key — POST /rest/v1/<table>?on_conflict=<slug for ap_clients and ap_master_products, session_id for ap_audit_sessions> with Prefer: resolution=merge-duplicates,return=minimal. Restore ap_clients AND ap_audit_sessions: the session-table copy overwrites the client copy at load, so restoring only one lets the other win. Verify with a GET — a PATCH/POST can return 204 while RLS blocks the write.',
+    restore:   'There is deliberately NO restore button in the app (r99): a bad restore is worse than no backup. To restore, upsert these rows back with a SECRET key (sb_secret_…, from a terminal — Supabase refuses a secret key sent from a browser) — POST /rest/v1/<table>?on_conflict=<slug for ap_clients and ap_master_products, session_id for ap_audit_sessions> with Prefer: resolution=merge-duplicates,return=minimal. Restore ap_clients AND ap_audit_sessions: the session-table copy overwrites the client copy at load, so restoring only one lets the other win. ap_profiles and ap_memberships are written only through the SQL Editor: restore them there, after the logins exist in Authentication. Verify with a GET — a PATCH/POST can return 204 while RLS blocks the write.',
   };
   const bundle = {
     _backup:      header,
@@ -18137,6 +18679,20 @@ async function runBackupExport(opts) {
     // usable; attempting it IS the retry, since the project may have been resumed since the
     // last failure. Refusing before trying would be the app asserting something it has not
     // checked — the mistake r98's DB.init log was making.
+    //
+    // r102 FIX 8 — but it IS gated on the OWNER. A backup holds every venue in the account, the
+    // login list and the site codes from Client info. Checked with the user's own token against
+    // ap_profiles before a single table is read; anything but a literal is_owner = true refuses.
+    const own = await authCheckOwner();
+    if (!own.owner) {
+      console.error('[AuditPro] r102 — BACKUP REFUSED (not confirmed as the owner):', own.reason, own.status || '');
+      if (!o.silent) {
+        alert('BACKUP NOT WRITTEN\n\n' + ownerRefuseText('Downloading a backup', own)
+          + (trigger === 'rollover' ? '\n\nTHE ROLLOVER ITSELF SUCCEEDED and stands.' : ''));
+      }
+      return { ok: false, failed: [{ table: '(owner check)', reason: own.reason === 'ok' ? 'not_owner' : own.reason, status: own.status || 0 }],
+               counts: {}, filename: null, bundle: null };
+    }
     const fetched = await fetchBackupTables();
     if (!fetched.ok) {
       console.error('[AuditPro] r99 — BACKUP REFUSED (incomplete read, nothing written):', fetched.failed);
@@ -18211,13 +18767,8 @@ async function backupSnapshotAfterRollover(client, closedSess) {
 
 
 
-// Wrap addClient to also persist
-const _origAddClient = addClient;
-addClient = function() {
-  _origAddClient();
-  const newest = clients[clients.length - 1];
-  if (newest) dbSaveClient(newest);
-};
+// r102 FIX 6 — the "Wrap addClient to also persist" wrapper that sat here is gone: it sent a SECOND
+// dbSaveClient PATCH for the new venue, which matched no row either. addClient persists by itself now.
 
 // Wrap saveBatch to also persist
 const _origSaveBatch = saveBatch;
@@ -18244,7 +18795,10 @@ function renderDbStatus() {
   // r98 FIX 6 — THREE states, not two. The old badge printed "Supabase connected" whenever
   // the config literals existed, so it stayed green throughout an outage in which not one
   // request had ever succeeded. Green now means a read actually came back.
-  if (DB._ready && dbIsDown()) {
+  if (DB._ready && authIsSignedOut()) {
+    // r102 — not "connecting…": with no one signed in, nothing is being attempted.
+    el.innerHTML = `<span style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--amber);cursor:pointer;" onclick="showSignInScreen()"><span style="width:6px;height:6px;border-radius:50%;background:var(--amber);display:inline-block;"></span>Not signed in — nothing loaded</span>`;
+  } else if (DB._ready && dbIsDown()) {
     el.innerHTML = `<span style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--red);cursor:pointer;" onclick="dbRetryConnect()"><span style="width:6px;height:6px;border-radius:50%;background:var(--red);display:inline-block;"></span>Database unreachable — retry</span>`;
   } else if (DB._ready && _dbDown === false) {
     el.innerHTML = `<span style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--green);"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);display:inline-block;"></span>Supabase connected</span>`;
@@ -18264,22 +18818,26 @@ function showSupabaseSetup() {
   SUPABASE_CONFIG.key = key;
   DB.init();
   renderDbStatus();
-  dbLoadAll();
+  // r102 — a different project means a different sign-in: start the auth client again.
+  _sb = null; _authUser = null; _authSignedOut = null; _authBooted = false;
+  authBoot();
 }
 
 // ── Startup ──────────────────────────────────────────
 // Build stamp — open DevTools console (F12) and check this matches the latest
 // deploy. If it shows an older value, you're on a cached version: hard-refresh
 // with Ctrl+Shift+R (Cmd+Shift+R on Mac) to load the new build.
-const APP_VERSION = '2026-06-10-r101';
+const APP_VERSION = '2026-06-10-r102';
 console.log('%c[AuditPro] build ' + APP_VERSION, 'color:#c8f064;font-weight:700;');
 DB.init();
 renderOverview();
 renderDropdown();
 renderDbStatus();
 
-// If connected, load from DB (will re-render when done)
-if (DB._ready) setTimeout(() => dbLoadAll(), 300);
+// r102 (B3a) — SIGN IN FIRST. authBoot reads the stored login; with one, it loads the data (it calls
+// dbLoadAll, as this line used to); with none, it shows the sign-in screen and loads nothing.
+renderAuthStatus();
+authBoot();
 </script>
 </body>
 </html>

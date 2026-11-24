@@ -2420,3 +2420,157 @@ or reopen it.
 none, so "has this phone updated?" cannot be answered on the device). The backup header's `restore`
 text, which still says "SERVICE ROLE key". The Worker's lack of caller auth. Deleting the
 `94681023.pdf` object from Storage (a dashboard decision).
+
+---
+
+## THE DESKTOP SIGNS IN (r102 / B3a)
+
+_Written directly into this file at r102, 25 Nov 2026._
+
+**Auth build B3a** (`docs/auth-design.md` §4; B3 was split: B3a desktop r102, B3b phone r103). B0,
+B1 and B2 were live. Jeremy's Auth login existed with an owner profile; public sign-up was off;
+every table still had its allow-all policy. This build makes the desktop sign in and send the
+user's token on every request, so B4 (Worker enforce) and B5 (table policies) can later depend on
+it. It depends on neither. Desktop only; no SQL, no Worker, no mobile change.
+
+### What was measured before anything changed
+- **supabase-js version:** npm `latest` was 2.119.2 (19 Nov, under two weeks old); 2.119.0 needed
+  two patches inside a fortnight. Pinned **2.118.0** (15 Oct, never patched). The jsDelivr bytes of
+  `dist/umd/supabase.js` were compared with the same file in the npm tarball (equal, 218,252 bytes),
+  and the tarball's sha512 with the registry's `integrity` (equal). SRI = sha384 of those bytes.
+- **supabase-js sends `Authorization: Bearer <publishable key>`** on its own token requests (read in
+  the bundle: `_initSupabaseAuthClient` sets it as a default header). The prompt's rule is that the
+  key is never a bearer, so `authFetch` strips it. **Probed first:** the live token endpoint gives the
+  same answer with and without it — bogus credentials → `400 invalid_credentials` both ways; a
+  bogus refresh token → `400 validation_failed` both ways. Four failed attempts against a
+  non-existent email; nothing could sign in.
+- **2.118.0's sign-out removes the stored login even when the logout request fails**, and a failed
+  refresh **preserves** the session while its access token is still valid, and is **cached for 60 s**
+  per refresh token (`lastRefreshFailure`). And a refresh that fails because Supabase Auth is
+  unreachable returns no session from `getSession()`, so read naively, offline looks like signed
+  out. All three shaped the code below.
+- **Grants:** in the B0 baseline, `authenticated` holds exactly `anon`'s privileges on all six tables,
+  and every policy is for `public`. Switching every request from the anon role to `authenticated`
+  therefore changes nothing at the database today.
+- **The live server and FIX 5:** a PATCH of a slug no row has → **`200 []`** with
+  `return=representation`; the same PATCH with r101's `return=minimal` → **`204`**, which r101
+  reported as "✓ Saved". (Probed with a slug that cannot exist; a GET before and after shows no row.)
+
+### FIX 1 — sign-in
+`<head>` loads supabase-js 2.118.0 (exact version, `integrity`, `crossorigin`). `authBoot()` replaces
+the old `setTimeout(dbLoadAll, 300)`: a stored login → `authSignedIn` → `dbLoadAll`; none → the
+signed-out state and the sign-in card (email + password, `autocomplete` username/current-password,
+no sign-up, no reset — the card says the owner resets a password in the Supabase dashboard). The
+session is supabase-js's default (`localStorage['sb-hjtguzieguogfjbwikwt-auth-token']`, the
+desktop's first localStorage use), persists across reloads and refreshes itself. The sidebar shows
+"Signed in as <email>" and **Sign out** (`signOut({scope:'local'})`, remove the stored login,
+reload — reloading is the only way to be sure nothing of that login stays in the tab). A
+**different** login signing in mid-session reloads; the **same** login carries on with memory intact.
+
+### FIX 2 — one header helper, and no request without a user token
+`sbHeaders(extra)`: `apikey` = the publishable key, `Authorization` = `Bearer <user token>`, or
+**null**. `sbFetch(url, init)` is the only Supabase fetch; `DB` is its only caller. The old
+`DB.headers` getter and the private header blocks in `addToMasterCatalogue`, `importByCode`,
+`dbSaveClient` and `dbSaveProducts` are gone. With no session the request is refused locally and
+the app enters the signed-out state.
+
+### FIX 3 — one Worker helper
+`workerFetch(url, init[, ms])` for the four AI sites and the upload: the user's bearer, no `apikey`.
+A 401 whose body is `{"error":"token_expired"}` → one refresh, one retry. (That body is the B4
+contract; it is recorded in `auth-design.md` §7 "What r102 (B3a) already expects of B4".) The three
+callers that used `fetchWithTimeout` keep their exact timeouts (25 s, 25 s, 60 s); the two that used
+plain `fetch` stay untimed. `generateAIQuestions` gained `if (!response.ok) throw …`. Every call
+site's handling of Anthropic's 200-with-error envelope is unchanged.
+
+### FIX 4 — the signed-out state
+`enterSignedOut(reason)` is the one way in (reasons: `no_session`, `refresh_failed`,
+`rejected_after_refresh`, `session_ended`, `library_missing`). It uses the **r98 banner**, which
+now puts signed out above everything, with a **Sign in** button, and names any change that did not
+save. Mid-session the card also opens by itself. `refuseWriteBackendDown` calls
+`refuseWriteSignedOut` first, so all nine guarded entry points (`addClient`, `saveProduct`,
+`saveBulkCostPrices`, `applyInvoiceToProducts`, `saveStockAdjustment`, `importByCode`,
+`finaliseStocktake`, `rolloverPeriod`, `deleteClient`) refuse before changing anything. Every
+other write is refused at the DB layer (reason `'signedout'`, nothing sent, the persistent banner).
+**Signed out is never `_dbDown`.** A Supabase 401 → `authRefreshOnce` (one refresh shared by
+concurrent requests) → one retry; refresh failed, or still 401 → signed out. **Supabase Auth
+unreachable is `'unreachable'`, not signed out.**
+
+The guarded entry points keep their existing return values (`applyInvoiceToProducts` already
+returns `false`; the rest are `onclick` handlers whose return nobody reads). Changing `return;` to
+`return false;` in them would have touched `finaliseStocktake`, `rolloverPeriod` and `saveProduct`
+(CRITICAL functions) for no behavioural effect. `addClient` and `deleteClient`, which changed
+anyway, return `false`.
+
+### FIX 5 — writes prove they landed
+`DB._write` is the one write path: `return=representation`, `select=<key column>`, zero rows back =
+`'norows'` = failure (loud, the persistent banner; not a reachability claim). It covers
+`upsertResult`, the new `insertResult` and `patchResult`, and `deleteResult`. Upserts get the same
+check: cheap, and a zero-row upsert would be just as false a success. `deleteClient` now deletes on
+the server first and drops the venue only when its row came back deleted (it used to remove it
+first and never read the answer).
+
+### FIX 6 — `addClient`, and one `clientSlug`
+Owner-only (`authCheckOwner`: the user's own `ap_profiles` row with their own token, only exactly one
+row with `is_owner === true`), a plain INSERT (`DB.insertResult`, no `on_conflict`: a duplicate is
+409, never an overwrite), then READ BACK by slug before it goes on screen. The `_origAddClient`
+wrapper — which sent a second no-row PATCH — is gone. The first `clientSlug` (no `c_` prefix, at the
+upload helpers) was dead, because the later declaration always wins. Deleted. **Proven on live data:** the
+remaining definition reproduces every stored slug (1/1); the deleted one reproduces none (0/1).
+
+### FIX 7 — `importByCode`
+`code = X AND (client_slug = <active venue> OR client_slug IS NULL)`, `order=created_at.desc.nullslast`,
+`limit=1`, through `DB.getResult`, answer checked (`importByCodeFailText` — never "not found" for
+a refused or unreachable lookup). **The `IS NULL` half is a fallback for the r101 phone; remove it
+in B3b.** No venue selected → refused by name.
+
+### FIX 8 — the backup
+Owner-only (checked before any table is read), and it now carries `ap_profiles` and
+`ap_memberships` (schema 2, per-table `order` — those two have no `id`). `BACKUP_NOT_INCLUDED` says
+Supabase Auth itself is not in it; the `restore` text now says secret key from a terminal, and that
+the two auth tables are restored through the SQL Editor.
+
+### Outside the prompt, and why
+- **The dashboard crashed on a brand-new venue** (`c.insightPrev.bdr`, then `c.metrics.map`), from the
+  first upload in April 2026. In r101 this threw inside `addClient`'s `selectClient`, after the new
+  venue was pushed to memory, which is also why the wrapper's second save never ran. A new venue
+  would otherwise show the previous venue's insight card. Jeremy's live check walks straight into it, so the two lines now
+  render empty for a venue without those fields. `renderPage` differs by exactly those two lines.
+- `renderDbStatus` says "Not signed in — nothing loaded" instead of "connecting…".
+
+### Verified (scratchpad harness `r102/verify-r102.mjs`, 153 / 153; `r102/mutants.mjs`, 13 / 13)
+The real page script and the real pinned supabase-js bundle, booted in node `vm` tabs against a stub
+server that answers like Auth + PostgREST + the Worker and records every request.
+- **Census (static):** exactly four `fetch(` calls in the file, all inside the doors; `sbFetch` only
+  in `DB`; `workerFetch` at exactly the five Worker sites; the key read only by `DB.init`,
+  `sbHeaders`, `sbAccessToken`, `authFetch`, `authInitClient`, `showSupabaseSetup`; "Bearer " + key
+  only in `authFetch` (which removes it). The same scan finds the five key-as-bearer sites in r101.
+- **Census (dynamic):** 40 data/Worker requests across boot, sign-in, reload and every call site —
+  every Supabase one `apikey` = key + `Bearer <issued user token>`, every Worker one the bearer and
+  no `apikey`, none with the key as bearer; token grants with no `Authorization`. **Coverage: all 20
+  call sites (15 `DB.*`, 5 `workerFetch`) exercised**, instrumented the r101 way.
+- **Behaviour:** no login → card + banner and **zero** requests; sign-in loads; reload reuses the
+  login; a forced 401 → one refresh, one retry with the new token; two concurrent 401s → one shared
+  refresh; still-401 → signed out; Auth unreachable → `unreachable`, not signed out; signed out →
+  **zero** requests from 23 entry points, each refusing correctly; the same login resumes, a different
+  one reloads; an auditor's `addClient` and backup are refused with no insert and no table read;
+  zero-row PATCH/DELETE → `norows`; a duplicate INSERT → 409; an expired, unrenewable login is loud at
+  boot and mid-session; sign-out sends one logout and leaves no stored login; a missing library
+  leaves the app signed out and says why.
+- **Negative controls on r101:** the ghost PATCH returned `true` and "✓ Saved"; every r101 request
+  carried the key as bearer; r101's `addClient` sent PATCHes, no insert, and threw in the dashboard.
+- **Structural:** 52 CRITICAL compute and write-entry functions byte-identical; 23 changed (exactly
+  the intended set), 29 added (the sign-in section + `importByCodeFailText`), 1 removed (the dead
+  `clientSlug`). `dbLoadAll`, `refuseWriteBackendDown`, the four AI sites, `buildBackupBundle` and
+  `renderPage` each differ ONLY by their stated change. Mobile files identical to HEAD.
+- **Mutants (13 / 13 caught by the check aimed at each):** the key as a fallback bearer, the strip
+  removed, zero rows as success, no 401 retry, the venue filter dropped, the owner check always yes,
+  the signed-out refusal forgotten, no Worker bearer, signed out as unreachable, `addClient` back to a
+  PATCH, a Worker retry on any 401, the backup not owner-gated, sign-out leaving the login behind.
+
+### Deliberately NOT in this build
+The phone (B3b / r103), the Worker (B4), any SQL or policy (B5). A password-reset flow (the card
+says the owner resets passwords in the dashboard). An owner gate on `deleteClient` (B5's
+`DELETE = is_owner()` will enforce it server-side, and FIX 5 reports the refusal). The
+`finaliseStocktake` wrapper still calls `dbSaveSession`/`dbSaveClient` after a refused finalise
+(pre-existing; harmless — they are refused too). `auth-design.md` §6 note 3 (an auditor's master
+write is refused under B5 and only `console.warn`s). Mobile's silent `loadProductsFromSupabase`.

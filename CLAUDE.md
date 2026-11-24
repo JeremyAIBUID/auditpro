@@ -9,7 +9,7 @@ apps with Supabase persistence. No framework, no build step — pure vanilla JS.
 
 **Build history:** the full per-build write-ups (r79–r100 — rationale, live measurements, harness results, deliberately-deferred items) are in `docs/build-history.md`, which is NOT auto-loaded; read the relevant section before changing that area.
 
-**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1 and B2 done as of 25 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov); B3 (r102, sign-in) is next.**
+**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1 and B2 done as of 25 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov). B3a (r102, desktop sign-in) is written and harness-tested (25 Nov), committed but NOT pushed until Jeremy approves; B3b (r103, the phone) is next.**
 
 ---
 
@@ -24,7 +24,7 @@ The **display name is "Jeremyaibuild"**. The rename in r69 was **display text ON
 | **GitHub Pages URL** | `/auditpro/` | https://jeremyaibuid.github.io/auditpro/ |
 | **Cloudflare proxy** | `auditpro-proxi` | https://auditpro-proxi.jeremyaibuid.workers.dev |
 | **Local folder** | `C:\Users\Sculp\Documents\auditpro` | |
-| **localStorage keys** | `auditpro_mobile_v1`, `auditpro_migrated_v3`, `ap_version` | mobile only — desktop uses no localStorage |
+| **localStorage keys** | mobile: `auditpro_mobile_v1`, `auditpro_migrated_v3`, `ap_version` · desktop (r102): `sb-hjtguzieguogfjbwikwt-auth-token` | the desktop key is supabase-js's stored login, the desktop's **only** localStorage use. Clearing it signs the browser out; nothing else depends on it |
 | **SW cache name** | `auditpro-v11` | in `sw.js` (see Repo Files — sw.js is not actually registered) |
 | **Console prefix** | `[AuditPro]` | ~26 sites in index.html, 6 in mobile.html |
 | **Supabase tables** | `ap_*` | `ap_clients`, `ap_master_products`, … |
@@ -68,8 +68,8 @@ the two stamps are usually different and that is correct — not a bug to "fix".
 
 | File | `APP_VERSION` | Location |
 |------|---------------|----------|
-| `index.html` | `2026-06-10-r101` | `index.html:18274` |
-| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r101` | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r86-r89 and r91-r100 were desktop-only, **r101 touched both**, so the two stamps currently agree apart from that prefix) |
+| `index.html` | `2026-06-10-r102` | `index.html:18830` |
+| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r101` | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r101 touched both; **r102 is desktop-only**, so the phone stays on r101 until B3b / r103) |
 
 - **Bump `APP_VERSION` on EVERY build** — it is the only way to confirm a deploy landed.
   Desktop logs it on load (`[AuditPro] build …`); mobile compares it against
@@ -113,7 +113,7 @@ for f in ['index.html','mobile.html','mobile2.html']:
     s=re.findall(r'<script[^>]*>(.*?)</script>',c,re.DOTALL)
     print(f, [(i, x.count('{')-x.count('}')) for i,x in enumerate(s)])
 "
-# index.html has 4 <script> blocks, mobile has 2 — every diff must be 0.
+# index.html has 5 <script> blocks since r102 (4 external, incl. supabase-js, + 1 inline), mobile has 2 — every diff must be 0.
 ```
 
 ### ⚠️ BRACE BALANCE ALONE IS NOT SUFFICIENT — `node --check` IS MANDATORY
@@ -224,8 +224,10 @@ Each exists because skipping it once shipped a defect or a false claim.
 4. **The Worker has no caller auth.** Anyone with its URL (in the page source) can spend the
    Anthropic credits and write ≤10 MB PDFs into `Invoices/<slug>/` — **including overwriting an
    invoice's PDF**, which its existing link then serves. `ALLOWED_SLUGS` narrows the folder only.
-   **B2 (live since 25 Nov 2026) does not change this:** it only LOGS who called. Refusing is B4,
-   after r102 (B3) sends tokens.
+   **B2 (live since 25 Nov 2026) does not change this:** it only LOGS who called. r102 (B3a) sends
+   the desktop user's token on every Worker call; refusing is B4, which must answer an expired
+   token with `401` + `{"error":"token_expired"}` — the only 401 r102 refreshes and retries
+   (`docs/auth-design.md` §7).
 5. ~~Delete the `Invoices` bucket's two "allow public access" policies~~ — **done** (reported by
    Jeremy 2026-11-19, with a real upload and the old links both verified working afterwards).
 
@@ -248,13 +250,16 @@ Invoice PDFs live in Supabase **Storage**, private bucket `Invoices`, path
 anon role, so RLS is unchanged — but deliberately NOT reproduced in this file, because copies drift.
 - **Exactly ONE copy per app:** `SUPABASE_CONFIG.key` in `index.html`, `SUPABASE_KEY` in
   `mobile.html` / `mobile2.html`. The two must be equal.
-- **Every request sends it as BOTH `apikey` and `Authorization: Bearer`.** Supabase accepts a
-  publishable key in `Authorization` only when it equals `apikey` exactly (measured r101: a wrong
-  one is `401 Invalid API key`).
+- **Desktop (r102): the key goes in `apikey` ONLY; the bearer is the signed-in user's token** — see
+  "Sign-in (r102 / B3a)" below. The publishable key is never a bearer on desktop, not even on
+  supabase-js's own token requests (`authFetch` strips it).
+- **Mobile (still r101): sends the key as BOTH `apikey` and `Authorization: Bearer`.** Supabase
+  accepts a publishable key in `Authorization` only when it equals `apikey` exactly (measured r101:
+  a wrong one is `401 Invalid API key`). Changes in B3b (r103).
 - **Never give a function its own copy of the URL or key.** `importByCode` had one until r101, and
   it would have failed on the day the anon key was switched off.
-- `importByCode` does not check `res.ok`, so a rejected key shows "Code not found in cloud", not an
-  auth error. Mobile `loadProductsFromSupabase` fails silently. Both are known and not yet fixed.
+- `importByCode` checks the answer since r102 (a refused lookup says so). Mobile
+  `loadProductsFromSupabase` still fails silently — known, not yet fixed.
 
 **RLS note:** no service-role or secret key is in any app file since r100 (the Worker holds
 `SUPABASE_SECRET_KEY`). RLS blocks SQL-Editor updates, so a direct write needs a key from the
@@ -313,7 +318,9 @@ All test periods/counts were **wiped on 2026-07-24** (client JSON + `ap_audit_se
 ## Architecture
 
 ### Desktop (`index.html`)
-- Single HTML file, dark theme (`#0d0f12`), 4 `<script>` blocks
+- Single HTML file, dark theme (`#0d0f12`), 5 `<script>` blocks (4 external — qrcodejs,
+  html2canvas, jsPDF, and since r102 supabase-js for sign-in — plus the one inline app script)
+- **Sign-in first (r102):** with no stored login, the sign-in card shows and nothing loads
 - Fonts: DM Serif Display, Syne, DM Mono
 - State: `let clients = []`, `let activeClient = null`, `let viewedPeriodId = null`
 - Pages (`#page-*` divs): overview, dashboard, stocktake, purchases, sales, variances,
@@ -337,7 +344,8 @@ All test periods/counts were **wiped on 2026-07-24** (client JSON + `ap_audit_se
 
 ### Mobile → Desktop handoff
 Mobile `acceptAndSync()` builds a CSV and pushes it to `ap_mobile_counts` under a session code
-(`AP-####`); desktop `importByCode()` fetches it and stages the rows.
+(`AP-####`); desktop `importByCode()` fetches it (r102: only this venue's or untagged counts) and
+stages the rows.
 
 ```
 Client,<venue>
@@ -573,10 +581,18 @@ line a 6-pack).
 The project auto-paused (free tier, ~a week idle); its hostname went NXDOMAIN and the app rendered
 exactly like an empty account.
 
-- **`DB.getResult` / `upsertResult` / `deleteResult` → `{ ok, rows, reason, status, error }`**;
-  `reason` is `'ok'` (answered, rows may be `[]`) · `'unreachable'` (fetch REJECTED — no HTTP at
-  all) · `'http'` (non-2xx, status carried) · `'notready'`. `DB.get/upsert/delete` are back-compat
-  wrappers. A failed or PARTIAL load makes `dbLoadAll` return false.
+- **`DB.getResult` / `upsertResult` / `insertResult` / `patchResult` / `deleteResult` →
+  `{ ok, rows, reason, status, error }`**; `reason` is `'ok'` (answered, rows may be `[]`) ·
+  `'unreachable'` (fetch REJECTED — no HTTP at all) · `'http'` (non-2xx, status carried) ·
+  `'notready'` · r102: `'signedout'` (refused LOCALLY, nothing sent) · `'norows'` (a WRITE that
+  changed zero rows). `DB.get/upsert/delete` are back-compat wrappers. A failed or PARTIAL load
+  makes `dbLoadAll` return false.
+- **A write must PROVE it landed (r102).** Every write goes through `DB._write`: `Prefer:
+  return=representation`, `select=<key column>` (`DB.keyCol`), and zero rows back = `'norows'` =
+  failure. Under RLS a blocked UPDATE/DELETE answers `204`/`[]`, exactly like a success that changed
+  nothing (measured live 25 Nov: a PATCH of a slug no row has → `200 []`; with r101's
+  `return=minimal` → `204`, which r101 called saved). `insertResult` is a plain INSERT (no
+  `on_conflict`): a duplicate key is a 409, never an overwrite.
 - **`fetch` only REJECTS on network errors — always check `r.ok`.** Pre-r98 `dbSaveClient` said
   "✓ Saved" on every HTTP rejection.
 - **Failures are PERSISTENT, never a 1.8 s toast:** `renderDbDownBanner` (`#db-down-banner`);
@@ -586,16 +602,19 @@ exactly like an empty account.
   reads stay usable. `_dbDown` is **never** inferred from `clients.length === 0`.
 - **Mobile `loadProductsFromSupabase` is still silent on failure** (reported r98, not fixed).
 - **Backup** (Finalise audit → `⬇ Download backup`, and automatically after every rollover): the
-  four tables `dbLoadAll` reads, read FRESH through `DB.getResult` — only `'ok'` accepted, an empty
-  table is clean, any failing table refuses the whole export. **BOTH session stores.** The rollover
-  snapshot waits on the rollover's writes (`_rollSaves`), is detached and cannot undo it. No restore
-  path (deliberate). Filename:
+  four tables `dbLoadAll` reads **plus `ap_profiles` and `ap_memberships` (r102, schema 2)**, read
+  FRESH through `DB.getResult` — only `'ok'` accepted, an empty table is clean, any failing table
+  refuses the whole export. **BOTH session stores.** **OWNER-ONLY since r102:** `runBackupExport`
+  calls `authCheckOwner()` before reading a single table; anything but `is_owner === true` refuses
+  (`ownerRefuseText`). The rollover snapshot waits on the rollover's writes (`_rollSaves`), is
+  detached and cannot undo it. No restore path (deliberate). Filename:
   `auditpro-backup_<venue>_<YYYY-MM-DD>[_rollover-<period>]_build-<APP_VERSION>.json`.
 
 ## Invoice PDF storage — through the Worker (r100)
 - `uploadInvoicePDF(file, ref, slug)` POSTs the raw PDF to `INVOICE_UPLOAD_URL`
-  (`/invoice-pdf?slug=&ref=`); the Worker upserts `Invoices/<slug>/<ref>.pdf` and returns a
-  10-year signed link. Still returns URL or `null`. No key that bypasses RLS is in the browser.
+  (`/invoice-pdf?slug=&ref=`) through `workerFetch` (r102: the user's bearer); the Worker upserts
+  `Invoices/<slug>/<ref>.pdf` and returns a 10-year signed link. Still returns URL or `null`. No key
+  that bypasses RLS is in the browser. A signed-out upload is reason `'signedout'`, retryable.
 - **The route is narrow, not trusted:** PDF only (content type + `%PDF-` bytes), 10 MB enforced on
   the bytes read, slug `[a-z0-9_]{1,64}`, ref `[A-Za-z0-9_-]{1,100}`; it builds and signs only its
   own path. **Headers to Supabase are built, never copied** — a forwarded browser User-Agent makes
@@ -610,6 +629,47 @@ exactly like an empty account.
   **`retryInvoiceUploads()` is the ONLY recovery path:** re-importing an invoice skips the upload,
   and `attachInvoicePDF` has **no caller**. Retry re-resolves the invoice by slug + ref.
 - Existing links are signed by Storage's own URL-signing key, not the API keys.
+
+## Sign-in (r102 / B3a) — desktop only
+The desktop signs in with a Supabase Auth login (email + password; public sign-up is OFF; no
+password reset in-app — the owner resets one in the Supabase dashboard) and sends **that login's
+access token** on every request. Nothing depends on it yet: every table keeps its allow-all policy
+until B5, and the Worker only logs until B4. The phone is unchanged until B3b (r103).
+- **supabase-js 2.118.0 for AUTH ONLY**, from jsDelivr with an SRI hash (bytes checked against the
+  npm tarball). Data stays hand-written fetch. Session: supabase-js default (localStorage
+  `sb-<ref>-auth-token`), survives reload, refreshes itself. `_sb` is the client; never use it for data.
+- **Four doors, and no other `fetch` in the file** (census-proven): `sbFetch` (every `/rest/v1`
+  call — `DB` is its only caller), `workerFetch` (the 4 AI sites + the upload), `fetchWithTimeout`
+  (only inside `workerFetch`), `authFetch` (supabase-js's own requests — it strips the
+  `Bearer <publishable key>` supabase-js adds; measured: the token endpoint answers identically
+  without it). **`sbHeaders(extra)` is the ONE header builder**: `apikey` = publishable key,
+  `Authorization` = `Bearer <user token>`, or `null` — never the key as a fallback.
+- **No token → refused locally**, nothing sent, and `enterSignedOut(reason)` — the ONE way into the
+  signed-out state: the r98 banner (`renderDbDownBanner`, signed-out outranks everything) with a
+  **Sign in** button; mid-session the sign-in card also opens by itself. `refuseWriteBackendDown`
+  now calls `refuseWriteSignedOut` first, so every r98-guarded entry point refuses with
+  `signedOutText(what)` before changing anything. Signed out is **never** `_dbDown`.
+- **401 from Supabase → `authRefreshOnce` (shared by concurrent requests) → one retry.** Refresh
+  failed or retry still 401 → signed out. **Supabase Auth UNREACHABLE is `'unreachable'`, not
+  signed out** (`authIsNetFailure` — offline must not send the user for their password). Note
+  supabase-js caches a failed refresh for 60 s per refresh token.
+- **Worker 401 → refresh + retry ONLY when the body is `{"error":"token_expired"}`** (the B4
+  contract, `docs/auth-design.md` §7). Worker requests carry the bearer and **no** `apikey`.
+- **The same login signing back in carries on** (memory kept; a refused edit lands with the next
+  save of that venue). **A different login mid-session reloads the page.** **Sign out** =
+  `signOut({scope:'local'})` (this browser only) + remove the stored login + reload.
+- **Owner-only actions** (`addClient`, the backup) use `authCheckOwner()`: the user's own
+  `ap_profiles` row via their own token; only exactly one row with `is_owner === true` is yes.
+- **`addClient` is an INSERT** (`DB.insertResult`), owner-only, then READ BACK by slug before it
+  goes on screen. It used to PATCH a slug no row had (since May — the venue vanished on reload).
+  The `_origAddClient` wrapper is gone. `deleteClient` deletes on the server FIRST and drops the
+  venue from screen only when its row came back deleted.
+- **`importByCode`** filters `code` AND `(client_slug = active venue OR client_slug IS NULL)`, newest
+  first, one row, and checks the answer (`importByCodeFailText`). **The `IS NULL` half is a FALLBACK
+  for the r101 phone, which does not tag its counts — remove it in B3b.**
+- **One `clientSlug()`** (`'c_' + id`, else `'c_' + name…`). A second definition (no `c_`) sat at
+  the upload helpers and never ran; deleted in r102. Proven: it reproduces every live slug, the
+  deleted one reproduces none.
 
 ## Density Architecture
 **`ap_master_products` is the single source of truth for product density.** Venue rows
@@ -884,13 +944,20 @@ computeVariances(client, session = null) / renderVarTable() / downloadVariancePD
 calculateReportData(client, session) / renderReportDocument() / exportReportPDF()
 resolveReportSession(c, id) / reportSessionsNewestFirst(c)                       // r95
 
-// Backend / backup (r98 / r99)
-DB.getResult / DB.upsertResult / DB.deleteResult / dbIsDown() / refuseWriteBackendDown(what)
-reportWriteFailure(what, reason, status, detail) / renderDbDownBanner()
+// Backend / backup (r98 / r99; r102 adds insert/patch, 'signedout' + 'norows', owner-only backup)
+DB.getResult / DB.upsertResult / DB.insertResult / DB.patchResult / DB.deleteResult / DB._write
+dbIsDown() / refuseWriteBackendDown(what) / reportWriteFailure(what, reason, status, detail) / renderDbDownBanner()
+writeFailReasonText(res) / writeFailDetail(res)
 runBackupExport(opts) / fetchBackupTables() / backupSnapshotAfterRollover(c, sess)
 
+// Sign-in (r102 / B3a) — see "Sign-in (r102 / B3a)"
+authBoot() / authInitClient() / authFetch(input, init) / authSignedIn(session) / authSignOut()
+sbAccessToken() / sbHeaders(extra) / sbFetch(url, init) / workerFetch(url, init[, ms]) / authRefreshOnce(staleToken)
+enterSignedOut(reason) / authIsSignedOut() / refuseWriteSignedOut(what) / signedOutText(what) / signedOutShort()
+authCheckOwner() / ownerRefuseText(action, own) / showSignInScreen(note) / authSubmitSignIn(ev) / renderAuthStatus()
+
 // Mobile handoff / suppliers / sales
-importByCode() / markCountImported(code, lines) / rejectMobileCount() / renderMobileCounts()
+importByCode() / importByCodeFailText(code, res) / markCountImported(code, lines) / rejectMobileCount() / renderMobileCounts()
 renderSupplierList(q) / openSupplierDetail(name)
 confirmZeroSales() / confirmSalesImport(id) / buildSalesDepletion(c, sess, prodMap)
 ```
@@ -925,29 +992,30 @@ saveToStorage() / resetForNextAudit() / updateCountUI() / editCountItem(idx)
 
 ## Constants in the Desktop App
 ```javascript
-// Line refs re-grepped at r101. They drift on EVERY build — re-grep, never trust the number.
-const PROD_SUBCATS            // index.html:5841 — { Spirits:[…], Beer:[…], … }
-const CAT_ORDER_PROD          // :6315 — ['Spirits','Beer','Wine','RTD','Soft drinks','Food','Cocktails','Other']
-const CAT_COLORS_PROD         // :6316 — { Spirits:{bg,text,icon}, … }
-const SUBCAT_ORDER            // :6326
-const SUBCAT_ICONS            // :6331 — { Gin:'🌿', Vodka:'🫧', … }
-const SUBCAT_BREAKDOWN_CATS   // :7499 — new Set(['Spirits'])
-const DENSITY                 // :7523 — { spirits:0.9467, wine:0.9805, beer:1.014, liqueur:1.06 }
-const REPORT_CAT_THRESHOLDS   // :3890
-const VAR_PCT_MIN_EXPECTED    // :8714 — 1 unit; below this no variance % is quoted (r81)
-const AGG_PCT_MIN_EXPECTED_VAL // :4012 — r93: $1 of expected holding required to quote an AGGREGATE %
-const AGG_PCT_MAX_ABS         // :4013 — r93: 100%; a variance may not exceed the holding it measures
-const PACK_UNKNOWN_TITLE      // :8861 — the ONE unexpanded-case wording (r87)
-const ADJUSTMENT_REASONS      // :14464 — transfer_in/out, wastage, breakage, staff, promo, sample, other (r82)
-const INV_CONFIDENT_KINDS     // :12562 — r88: ['code','barcode','exact']: green + collapsed
-const BULK_PRICE_SOURCE       // :6564 — 'bulk price edit' (r96 costHistory provenance)
-const BP_BLANK_MEANS_TEXT     // :6569 — the ONE 'a blank box is not $0.00' wording (r96)
-const BACKUP_SCHEMA_VERSION   // :17900 — r99 export schema (1)
-const BACKUP_TABLES           // :17912 — the four tables dbLoadAll reads, and a backup must hold
-const BACKUP_NOT_INCLUDED     // :17922 — stated exclusions: Storage PDFs, ap_mobile_counts, keys
-const INVOICE_UPLOAD_URL      // :13361 — r100: the Worker's /invoice-pdf route
-const INVOICE_UPLOAD_MAX_BYTES // :13364 — r100: 10 MB; MUST equal MAX_PDF_BYTES in the Worker
-const APP_VERSION             // :18274
+// Line refs re-grepped at r102. They drift on EVERY build — re-grep, never trust the number.
+const PROD_SUBCATS            // index.html:5900 — { Spirits:[…], Beer:[…], … }
+const CAT_ORDER_PROD          // :6374 — ['Spirits','Beer','Wine','RTD','Soft drinks','Food','Cocktails','Other']
+const CAT_COLORS_PROD         // :6375 — { Spirits:{bg,text,icon}, … }
+const SUBCAT_ORDER            // :6385
+const SUBCAT_ICONS            // :6390 — { Gin:'🌿', Vodka:'🫧', … }
+const SUBCAT_BREAKDOWN_CATS   // :7558 — new Set(['Spirits'])
+const DENSITY                 // :7582 — { spirits:0.9467, wine:0.9805, beer:1.014, liqueur:1.06 }
+const REPORT_CAT_THRESHOLDS   // :3907
+const VAR_PCT_MIN_EXPECTED    // :8773 — 1 unit; below this no variance % is quoted (r81)
+const AGG_PCT_MIN_EXPECTED_VAL // :4029 — r93: $1 of expected holding required to quote an AGGREGATE %
+const AGG_PCT_MAX_ABS         // :4030 — r93: 100%; a variance may not exceed the holding it measures
+const PACK_UNKNOWN_TITLE      // :8920 — the ONE unexpanded-case wording (r87)
+const ADJUSTMENT_REASONS      // :14530 — transfer_in/out, wastage, breakage, staff, promo, sample, other (r82)
+const INV_CONFIDENT_KINDS     // :12623 — r88: ['code','barcode','exact']: green + collapsed
+const BULK_PRICE_SOURCE       // :6623 — 'bulk price edit' (r96 costHistory provenance)
+const BP_BLANK_MEANS_TEXT     // :6628 — the ONE 'a blank box is not $0.00' wording (r96)
+const BACKUP_SCHEMA_VERSION   // :18434 — export schema: 1 (r99) → 2 (r102: + ap_profiles, ap_memberships)
+const BACKUP_TABLES           // :18450 — the four tables dbLoadAll reads + the two auth tables (r102); per-table `order`
+const BACKUP_NOT_INCLUDED     // :18462 — stated exclusions: Storage PDFs, ap_mobile_counts, keys, Supabase Auth itself
+const INVOICE_UPLOAD_URL      // :13422 — r100: the Worker's /invoice-pdf route
+const INVOICE_UPLOAD_MAX_BYTES // :13425 — r100: 10 MB; MUST equal MAX_PDF_BYTES in the Worker
+const WORKER_URL              // :17418 — r102: the Worker root (the 4 AI call sites)
+const APP_VERSION             // :18830
 ```
 
 ---
@@ -982,6 +1050,13 @@ const APP_VERSION             // :18274
     same reason r80's live `openDate` fix had to be applied twice. And an export must read the
     server, never memory: a half-loaded state (r98) looks complete once serialised.
 14. **`clients = []` at boot** — there is no hardcoded demo data; everything loads from Supabase.
+15. **Never `fetch()` Supabase or the Worker directly (r102).** Supabase goes through `DB` →
+    `sbFetch`, the Worker through `workerFetch`. A bare `fetch` sends no user token, and once B4/B5
+    land it simply fails. The census in the r102 harness proves there are exactly four `fetch`
+    calls in the file, all inside the doors — keep it that way.
+16. **A venue created by `addClient` has no `insightPrev` / `metrics`** — the dashboard render
+    crashed on it from April 2026 until r102 guarded those two lines. Any new dashboard field must
+    tolerate a brand-new venue.
 
 ### Test-harness patterns that have worked
 - **Extract-fn-and-diff-vs-HEAD** — pull a single function out of both revisions and diff, to
@@ -997,7 +1072,7 @@ const APP_VERSION             // :18274
 
 ## Saturday Audit Workflow
 1. Mobile → connect to the venue → count all stock → **Accept & sync** (note the code)
-2. Desktop → **Import by code** → rows stage into the open period
+2. Desktop → sign in (r102; the login is remembered) → **Import by code** → rows stage into the open period
 3. Invoices arrive → upload PDFs → review & match → import
 4. End of week → upload the POS sales CSV
 5. Variance page updates automatically
