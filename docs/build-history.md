@@ -2460,7 +2460,8 @@ it. It depends on neither. Desktop only; no SQL, no Worker, no mobile change.
 `<head>` loads supabase-js 2.118.0 (exact version, `integrity`, `crossorigin`). `authBoot()` replaces
 the old `setTimeout(dbLoadAll, 300)`: a stored login → `authSignedIn` → `dbLoadAll`; none → the
 signed-out state and the sign-in card (email + password, `autocomplete` username/current-password,
-no sign-up, no reset — the card says the owner resets a password in the Supabase dashboard). The
+no sign-up, no reset — the card says the owner sets a new password in Supabase. A recovery email
+would not work: r102 ignores sign-in links in the URL, `detectSessionInUrl: false`). The
 session is supabase-js's default (`localStorage['sb-hjtguzieguogfjbwikwt-auth-token']`, the
 desktop's first localStorage use), persists across reloads and refreshes itself. The sidebar shows
 "Signed in as <email>" and **Sign out** (`signOut({scope:'local'})`, remove the stored login,
@@ -2568,8 +2569,8 @@ server that answers like Auth + PostgREST + the Worker and records every request
   PATCH, a Worker retry on any 401, the backup not owner-gated, sign-out leaving the login behind.
 
 ### Deliberately NOT in this build
-The phone (B3b / r103), the Worker (B4), any SQL or policy (B5). A password-reset flow (the card
-says the owner resets passwords in the dashboard). An owner gate on `deleteClient` (B5's
+The phone (B3b / r103), the Worker (B4), any SQL or policy (B5). A password-reset flow — it needs
+recovery-link handling, which r102 deliberately does not do. An owner gate on `deleteClient` (B5's
 `DELETE = is_owner()` will enforce it server-side, and FIX 5 reports the refusal). The
 `finaliseStocktake` wrapper still calls `dbSaveSession`/`dbSaveClient` after a refused finalise
 (pre-existing; harmless — they are refused too). `auth-design.md` §6 note 3 (an auditor's master

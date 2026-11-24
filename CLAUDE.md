@@ -632,8 +632,9 @@ exactly like an empty account.
 
 ## Sign-in (r102 / B3a) — desktop only
 The desktop signs in with a Supabase Auth login (email + password; public sign-up is OFF; no
-password reset in-app — the owner resets one in the Supabase dashboard) and sends **that login's
-access token** on every request. Nothing depends on it yet: every table keeps its allow-all policy
+password reset in-app — a recovery EMAIL would not work either, because r102 ignores sign-in links in
+the URL (`detectSessionInUrl: false`), so a new password is set directly in Supabase, by the owner,
+from the SQL Editor or the Auth admin API) and sends **that login's access token** on every request. Nothing depends on it yet: every table keeps its allow-all policy
 until B5, and the Worker only logs until B4. The phone is unchanged until B3b (r103).
 - **supabase-js 2.118.0 for AUTH ONLY**, from jsDelivr with an SRI hash (bytes checked against the
   npm tarball). Data stays hand-written fetch. Session: supabase-js default (localStorage
