@@ -84,14 +84,39 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B1** | Foundation SQL: `sql/b1-foundation.sql`, `b1-verify.sql`, `b1-rollback.sql`. Purely additive. **Done 24 Nov 2026** (see below). |
 | **B2** | Worker **log-only** mode. It verifies logins and refuses nothing (§7). **Done: deployed live 25 Nov 2026** (`271c1d6`, see below). |
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
-| **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. Then the desktop's `client_slug IS NULL` import fallback comes out. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) |
+| **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Written and harness-tested 30 Nov 2026; committed, not yet pushed.** The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. |
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. |
 | **B6** | Close-out. |
 
 **Status as of 30 Nov 2026: B0, B1, B2 and B3a are done. B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
-not a B step) is committed, not pushed. B3b (r104, the phone) is next.**
+not a B step) went live the same day. B3b (r104, the phone) is written and harness-tested; it is
+committed, not pushed, until Jeremy approves and runs the phone live checks.**
+
+### Before B5.4 (locking `ap_mobile_counts`)
+In this order, each one confirmed before the next:
+1. **r104 is live, and EVERY phone in use runs it.** Each phone should show
+   `3.8-2026-06-10-r104`, be signed in, and have synced one count that arrived tagged. A phone
+   still on r101 sends no token and no `client_slug`, so §3's policy refuses its every write
+   (§6 notes 2 and 4).
+2. **Then remove the desktop's `client_slug IS NULL` import fallback** in `importByCode` (the
+   comment above it still says "REMOVE … in B3b (r103)"). While it exists, an untagged count can be
+   imported into any venue by its code. That includes counts untagged by a venue delete (§6 note 7).
+3. Then B5.4 itself, with the TRUNCATE revoke (§6 note 1).
+
+r104 also fixed the desktop's delete-venue box (r103), which showed the venue name in CAPITALS: a
+global `label` rule uppercased it, while the typed match is case-sensitive. That is the only desktop
+change in r104.
+
+### What live showed on 30 Nov 2026 (read-only probes)
+- **"B3A Test" is deleted, and left nothing behind.** Only 1 Up Sports Bar remains in `ap_clients`.
+  No `ap_audit_sessions` row or tagged count names a missing venue.
+- **`ap_mobile_counts` holds only its two B1-tagged rows, from 24 July and 21 August.** No count
+  synced on 30 Nov reached the server, although r102 live check 6 ("an r101 phone count syncs and
+  imports by code") passed. r101 writes `created_at` = now on every sync, so a fresh sync would show
+  a 30 Nov row. The import most likely picked up an older code. The r104 phone live checks prove a
+  new, tagged row instead of assuming one.
 
 B3a was approved on 25 Nov 2026, but the push did not happen then. The live site stayed on r101
 until it was pushed on 30 Nov 2026 (`b54fe1c..67974f3`). GitHub Pages served `2026-06-10-r102` about
@@ -163,7 +188,9 @@ baseline and ran r101's real request shapes against them.
    (`ap_clients` is the one exception since B1: the two new foreign keys make a plain TRUNCATE of
    it fail.)
 2. **The phone must send `client_slug` before B5 locks `ap_mobile_counts`.** r101's insert carries
-   no `client_slug`, so under §3 it is refused for everyone, the owner included.
+   no `client_slug`, so under §3 it is refused for everyone, the owner included. **r104 sends it on
+   every count** (the server slug). It never deletes, and it updates only a row whose code AND
+   `client_slug` are its own, so §3's per-venue policy changes nothing it does. See "Before B5.4" in §4.
 3. **Master writes are owner-only, so an auditor's master write is refused.** That includes
    `addToMasterCatalogue` (density edits from `saveProduct` and invoice import). r101 only
    `console.warn`s on that failure, so an auditor's density correction would silently never reach
@@ -196,7 +223,8 @@ baseline and ran r101's real request shapes against them.
      exists. That is one more reason B3b removes it.
    - Storage: the PDFs under `Invoices/<slug>/` are **kept**.
    - "B3A Test" (`c_1796002583035`), measured live 30 Nov 2026: 0 period rows, 0 phone counts,
-     0 products, 0 invoices. Deleting it leaves nothing behind.
+     0 products, 0 invoices. It was deleted the same day; re-measured afterwards, nothing was left
+     behind.
 
 ## 7. The Worker's login check (B2 reports it, B4 will enforce it)
 

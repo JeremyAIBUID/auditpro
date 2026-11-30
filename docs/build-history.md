@@ -2674,3 +2674,161 @@ Deleting a venue's period rows, phone counts or PDFs. A way to add site info to 
 app: the Overview card, the dropdown and every other template still interpolate `c.name` raw, as
 before. Hiding the delete controls from non-owners: they are refused on click, the `addClient`
 pattern. The phone (B3b / r104), the Worker (B4), any SQL (B5).
+
+---
+
+## THE PHONE SIGNS IN (r104 / B3b)
+
+_Written directly into this file at r104, 30 Nov 2026._
+
+**Auth build B3b** (`docs/auth-design.md` §4). B0–B3a and r103 were live. The phone (r101) still
+called Supabase with only the publishable key, and every table still allowed everything, so nothing
+broke yet; but B5.4 cannot lock `ap_mobile_counts` until every phone signs in and tags its counts.
+Phone + one desktop line; no Worker, no SQL, no policy.
+
+### What was measured before anything changed
+- **8 inline Supabase `fetch` calls**, each building its own headers with the key as the bearer: venue
+  list, product load (venue + master), product push (GET + PATCH), site info, count push (DELETE +
+  POST).
+- **6 name-derived slugs** (`'c_' + name…`): `connectByCode`, `switchMobileVenue`, and the fallbacks
+  in the venue loader, the product load, the product push and site info.
+  - The venue switcher listed `VENUES`, an always-empty array, so its only working control was a
+    typed venue name.
+  - `connectByCode` read `#session-code-input`, which does not exist, so it threw on use.
+- **`loadProductsFromSupabase` failed silently four ways** (no config, HTTP error, no row, exception),
+  plus a fifth (master densities). It also downloaded every venue's full record to use one. "Connected
+  to X" was toasted before the load began; measured on r101, it shows with the load answering 500.
+- **The count push was DELETE `?code=X` then POST, both unchecked.** Measured on r101: syncing a code
+  another venue held deleted that venue's count, and replaced it with an untagged one.
+- **`syncWithCode` (sync with the desktop's code) could never send**: it wrote to
+  `#export-code-display`, which does not exist, and threw first. It also toasted "synced" whatever
+  happened. `acceptAndSync`'s final toast likewise covered any push failure.
+- **The desktop's delete box (r103) showed the venue name in CAPITALS.** The global
+  `label{text-transform:uppercase}` rule (`index.html:108`) reached the `<strong>` inside the label,
+  while the typed match is case-sensitive.
+- **Live, read-only:**
+  - "B3A Test" is gone and left nothing behind.
+  - `ap_mobile_counts` holds only the two July/August rows, so no count from 30 Nov reached the server
+    (see `auth-design.md` §4).
+- **supabase-js 2.118.0, read in the bundle and measured in the harness:**
+  - Renewing an expired token with no signal retries 8 times over ~25 s before giving up.
+  - The failure is then cached for 60 s per refresh token (`lastRefreshFailure`): a retry inside the
+    window sends nothing.
+
+### The change
+- **FIX 1, sign-in:** the same pinned supabase-js and SRI as the desktop, auth only.
+  - An email + password card when there is no session. No sign-up, no reset.
+  - The session persists (the default `sb-<ref>-auth-token`) and refreshes itself.
+  - "Signed in as … · Sign out" on the connect screen, the venue switcher and the sync screen.
+  - Sign out is this phone only. It does not reload, and the count stays.
+  - A stored login that cannot be renewed for lack of signal is **offline, not signed out**:
+    `authBoot` retries itself every 61 s, and on `online`.
+- **FIX 2, one door:** `sbHeaders` / `sbFetch` / `sbRequest` replace the 8 inline blocks.
+  - No token means no request.
+  - A 401 gets one shared refresh and one retry; a refused refresh means signed out.
+  - Data requests time out at 20 s.
+- **FIX 3, states:** `renderStatusBanners` paints persistent banners into five hosts: signed out ·
+  offline · "Signed in but no venues assigned" · venues failed · a venue that did NOT load or is not
+  visible (with Retry) · master densities missing · "Checking your sign-in…".
+  - `_venueLoad` records every product-load outcome.
+  - "Connected" is toasted only after the products are in.
+  - The session strip's dot is no longer always green.
+  - Site info says when it did not load.
+- **FIX 4, slugs from the server:** the venue list reads `slug,name:data->>name,color:data->>color`.
+  - The product load reads only this venue's `products`, and site info only `info`.
+  - `connectByCode`, `switchMobileVenue`, `switchToCustomVenue`, `VENUES` and the "Or enter manually"
+    box are gone. `switchMobileVenueAt(idx)` switches by the server list.
+- **FIX 5, tagged counts:** INSERT with `client_slug`, then on 409 (23505) a PATCH filtered on code AND
+  slug. If that changes zero rows, the code is another count's: it is never touched, and a phone-made
+  code is renewed (`countCSV`, the same template). A desktop-typed code is refused.
+  - 409 (23503) means the venue no longer exists.
+  - Every write uses return=representation, and zero rows is a failure. Nothing is deleted.
+  - The product PATCH proves it landed too.
+- **FIX 6, desktop:** `text-transform:none` on the delete box's name, and `APP_VERSION`. Nothing else.
+- **Outside the prompt:**
+  - `syncWithCode`'s missing-element crash is fixed, and its toast tells the truth.
+  - `acceptAndSync` reports the push outcome.
+  - The switcher now also repaints the session code.
+
+### Verified (scratchpad harness `r104/verify-r104.mjs`, 132 / 132 on the final files; `r104/mutants_r104.py`, 15 / 15)
+- **Static census:**
+  - Exactly two `fetch(` in the phone script (`authFetch`, `sbFetch`). `sbFetch` is only in
+    `sbRequest`, which has 8 call sites.
+  - The key is read only by `authFetch`, `authInitClient`, `sbAccessToken` and `sbHeaders`, and
+    "Bearer " + key appears only in `authFetch`, which removes it. r101 had 8.
+  - No name-derived slug, no `return=minimal`, no DELETE, no sign-up. r101: 6 slugs, 2, 1.
+  - The supabase-js tag is identical to `index.html`'s, and its SRI equals sha384 of the verified bytes.
+  - The twins are byte-identical.
+- **Dynamic census (39 data, 15 auth, 0 Worker requests):** every data request carries the key in
+  `apikey` and an issued user token as the bearer. Token grants carry no Authorization.
+- **Behaviour:**
+  - No login → card, zero requests. Sign-in → the venue list (slug/name/colour), with server slugs.
+  - Connect → "Connected" only after this venue's products and master answered.
+  - Each of the five load failures is a named banner. r101 showed "Connected" with a 500.
+  - **Counting offline AND signed out: zero requests and zero `getSession` calls**, every line saved
+    under the r101 storage key.
+  - Signed out: sync refused with nothing sent, the count kept, CSV still works.
+  - Sync → one row tagged with the slug. A re-sync updates that row.
+  - A code another venue holds is left byte-identical, and the count lands under a new code. r101
+    deleted it.
+  - A desktop code that is taken is refused. A missing venue says so.
+  - 401 → one refresh, one retry; concurrent 401s share one refresh; auth unreachable is offline, not
+    signed out; a refused refresh, or still 401, means signed out.
+  - "Signed in but no venues assigned"; a venue list 503 named.
+  - **Airplane-mode boot with an expired token:** "Offline" + "Checking your sign-in…" at once. After
+    supabase-js gives up (8 attempts, 25 s): still not signed out, the login still stored. Signal back
+    → the cached failure sends nothing → the 61 s self-retry renews it.
+  - Reopen → still signed in, no auth request, the count restored.
+  - A different login reloads. The switcher uses server slugs.
+  - Site info reads only `info` and reports a failure.
+  - A zero-row product PATCH is a failure.
+- **r101 vs r104 on the same data:** the loaded `PRODUCTS` are byte-identical, and so is the synced
+  `csv_data` (and `countCSV`). r104 adds `client_slug`.
+- **Structural:**
+  - Changed: exactly 10 network/connect functions. Removed: exactly the 3 name-derived paths. Added:
+    the module, `switchMobileVenueAt` and `countCSV`.
+  - **The 76 counting / scan / weigh / storage / CSV functions are byte-identical**, and so are the
+    top-level wrappers (`processBarcode`, `openArea`, `saveAreaAndBack`).
+  - Outside functions: only the module state, the listeners and the start-up check.
+  - Desktop vs r103: one function changed, and the whole file differs by exactly the label and the
+    stamp. No `worker/` or `sql/` change.
+- **The r103 desktop harness on the r104 desktop:** 202 / 205. The 3 failures hard-code r103's stamp,
+  or assume the phone files are untouched.
+- **Mutants (15 / 15, each caught by the check aimed at it):**
+  - the key as a fallback bearer;
+  - the authFetch strip removed;
+  - no 401 retry;
+  - a zero-row write counted as saved;
+  - the counting path asking for the session;
+  - DELETE before the insert;
+  - the re-sync PATCH not scoped to the venue;
+  - no `client_slug`;
+  - "Connected" before the load;
+  - a silent product failure;
+  - no signal at boot = signed out;
+  - sign-out reloading the page;
+  - a name-derived slug in the switcher;
+  - the venue list downloading full records;
+  - the desktop label uppercased again.
+
+  Two of them first exposed weak spots in the harness, now fixed. The fallback-bearer mutant was
+  caught only statically until D6 checked every network path while signed out. The label mutant was
+  caught only indirectly until DT checked `text-transform:none` itself.
+- **Harness faults found and fixed along the way (rule 6):**
+  - The static checks first matched my own comments; they now run on comment-stripped code.
+  - One check carried an `|| length === 8` escape hatch; it is now an exact set.
+- **Code bugs the harness found:**
+  - The banners printed "HTTP ?" (the state objects keep the code in `http`; the wording read
+    `status`).
+  - A blank connect screen for the ~25 s supabase-js spends retrying offline; it now shows "Checking
+    your sign-in…" and, from `navigator.onLine`, "Offline".
+  - The 60 s cached failure, now covered by the self-retry and the "try again in a minute" wording.
+
+### Deliberately NOT in this build
+- Removing the desktop's `IS NULL` import fallback, or its stale "REMOVE in B3b (r103)" comment: that
+  is a B5.4 prerequisite, once every phone runs r104.
+- A service worker, so a cold start with no signal still cannot load the page.
+- A phone master-catalogue writer.
+- `removeItem` saving to storage.
+- Retrying a product push made while signed out or offline: it stays on the phone, as in r101.
+- The Worker (B4), any SQL or policy (B5).

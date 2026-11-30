@@ -5,7 +5,7 @@
 <meta charset="UTF-8">
 <script>
 // Force reload if cached version is old
-const APP_VERSION = '3.8-2026-06-10-r101';
+const APP_VERSION = '3.8-2026-06-10-r104';
 if(localStorage.getItem('ap_version') !== APP_VERSION) {
   localStorage.setItem('ap_version', APP_VERSION);
   if(performance.navigation?.type !== 1) location.reload(true);
@@ -237,6 +237,8 @@ select.inp-m{cursor:pointer;}
     </div>
     <div class="connect-title">Jeremyaibuild</div>
     <div class="connect-sub" style="margin-bottom:24px;">Select your venue to begin counting.</div>
+    <!-- r104 — the persistent states (signed out · offline · no venues · venues not loaded) -->
+    <div id="status-banner-connect" style="width:100%;text-align:left;"></div>
 
     <!-- Venue dropdown -->
     <div style="width:100%;margin-bottom:20px;">
@@ -252,13 +254,10 @@ select.inp-m{cursor:pointer;}
       <button class="btn btn-primary" onclick="startFromDropdown()" style="width:100%;margin-top:12px;padding:16px;font-size:16px;">▶ Start counting</button>
     </div>
 
-    <!-- Manual fallback -->
-    <div style="width:100%;border-top:1px solid var(--border);padding-top:16px;margin-top:4px;">
-      <div style="font-size:11px;color:var(--text3);text-align:center;margin-bottom:10px;">Or enter manually</div>
-      <input class="code-input" id="session-client-input" placeholder="Type venue name…" maxlength="60"
-        style="font-size:15px;letter-spacing:0.02em;margin-bottom:10px;text-align:left;padding-left:14px;">
-      <button class="btn btn-primary" onclick="connectByCode()" style="width:100%;">Connect</button>
-    </div>
+    <!-- r104 — the "Or enter manually" box is gone: it made a venue slug out of a typed NAME
+         (connectByCode), so a count could be filed under a venue that does not exist. Every
+         slug now comes from the server's venue list. -->
+    <div id="auth-status-connect" style="width:100%;"></div>
 
     <p style="font-size:11px;color:var(--text3);margin-top:20px;line-height:1.6;text-align:center;">Count is saved on this device. No internet needed during counting.</p>
   </div>
@@ -291,17 +290,19 @@ select.inp-m{cursor:pointer;}
       <div style="font-size:16px;font-weight:700;color:var(--text);margin-bottom:4px;">Switch venue</div>
       <div style="font-size:13px;color:var(--text3);margin-bottom:18px;">Your current count will be saved</div>
       <div id="venue-picker-list"></div>
+      <div id="auth-status-picker"></div>
       <button onclick="closeVenuePicker()" style="width:100%;margin-top:12px;padding:14px;background:var(--bg3);border:1px solid var(--border2);border-radius:12px;color:var(--text2);font-family:var(--font-ui);font-size:15px;font-weight:600;cursor:pointer;">Cancel</button>
     </div>
   </div>
 
   <!-- Session info strip -->
   <div style="background:rgba(200,240,100,0.07);border-bottom:1px solid rgba(200,240,100,0.15);padding:10px 16px;display:flex;align-items:center;gap:8px;flex-shrink:0;">
-    <div style="width:8px;height:8px;border-radius:50%;background:var(--green);animation:pulse 2s infinite;"></div>
-    <span style="font-size:12px;color:var(--text2);">Session <span style="font-family:var(--font-mono);color:var(--accent);" id="session-code-display">AP-4821</span> · <span id="total-items-count">0 items counted</span></span>
+    <div id="venue-load-dot" style="width:8px;height:8px;border-radius:50%;background:var(--amber);animation:pulse 2s infinite;flex-shrink:0;"></div>
+    <span style="font-size:12px;color:var(--text2);">Session <span style="font-family:var(--font-mono);color:var(--accent);" id="session-code-display">AP-4821</span> · <span id="total-items-count">0 items counted</span> <span id="venue-load-text" style="color:var(--text3);"></span></span>
   </div>
 
   <div class="scroll">
+    <div id="status-banner-areas"></div>
     <!-- r90 FIX 3 — name-collision warning. Painted into all three hosts at once so it
          is already present whichever screen the counter lands on. -->
     <div id="collision-banner-areas" style="display:none;"></div>
@@ -354,6 +355,7 @@ select.inp-m{cursor:pointer;}
 
   <!-- Item list -->
   <div class="scroll" id="count-item-list" style="background:var(--bg);">
+    <div id="status-banner-count"></div>
     <div id="collision-banner-count" style="display:none;"></div>
     <div id="count-items-body"></div>
     <div id="count-empty" style="text-align:center;padding:40px 20px;color:var(--text3);">
@@ -655,6 +657,8 @@ select.inp-m{cursor:pointer;}
 
   <div class="scroll">
     <div class="sync-wrap">
+      <div id="status-banner-sync"></div>
+      <div id="auth-status-sync" style="margin-bottom:12px;"></div>
       <div class="sync-card">
         <div class="sync-card-title">Count summary</div>
         <div class="sync-stat-row"><span class="sync-stat-label">Client</span><span class="sync-stat-val" id="sync-client">—</span></div>
@@ -710,6 +714,7 @@ select.inp-m{cursor:pointer;}
   </div>
 
   <!-- clean header only, no legend -->
+  <div id="status-banner-review"></div>
   <div id="collision-banner-review" style="display:none;"></div>
   <div class="scroll" id="review-body"></div>
 
@@ -939,6 +944,8 @@ select.inp-m{cursor:pointer;}
   </div>
   <div class="scroll">
     <div style="padding:16px;">
+      <!-- r104 — a failed load says so, instead of "Not set up in desktop app yet" -->
+      <div id="siteinfo-status" style="display:none;margin-bottom:14px;padding:11px 13px;border-radius:12px;font-size:13px;line-height:1.5;"></div>
 
       <!-- Access details (sensitive — tap to reveal) -->
       <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:var(--text3);margin-bottom:10px;">🔐 Access</div>
@@ -964,6 +971,9 @@ select.inp-m{cursor:pointer;}
   </div>
 </div>
 
+<!-- r104 (B3b) — supabase-js for SIGN-IN ONLY: the same pinned version and SRI hash as index.html.
+     Every data request is still hand-written fetch, through sbFetch. -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js" integrity="sha384-TcHRA3zBbn+Lexh5n+Oil4guNPOS3rjNDpGRAN46u/s/mB2IZ50ceC6TYDU2yvgK" crossorigin="anonymous"></script>
 <script>
 // ─── STATE ───────────────────────────────────────
 // lastCount = {qty, unit, date} from previous stocktake
@@ -1138,53 +1148,42 @@ function simulateQRScan() {
   setTimeout(()=>connectSession(), 800);
 }
 
-function connectByCode() {
-  const code   = document.getElementById('session-code-input').value.trim();
-  const client = document.getElementById('session-client-input').value.trim();
-  if(code.length < 5){ toast('Enter a valid session code'); return; }
-  session.code   = code;
-  session.client = client || session.client;
-  // clientId derived from slug so desktop can match it
-  session.clientId = 'c_' + session.client.toLowerCase().replace(/[^a-z0-9]/g,'_');
-  connectSession();
-}
+// r104 FIX 4 — connectByCode is gone. It built the venue slug from a TYPED NAME
+// ('c_' + name…), so a count could be filed under a venue that does not exist. It also read
+// #session-code-input, which no longer exists, so it threw before doing anything.
 
 // ─── VENUE LOADER ────────────────────────────────
+// r104 FIX 4 — the venue list comes from the SERVER, and only what the picker needs: slug, name,
+// colour (it used to download every venue's full record, site codes included). Every slug the phone
+// ever uses now comes from here. The result is a STATE, painted by renderStatusBanners:
+//   ok · none ("Signed in but no venues assigned") · failed (with the reason) · offline.
 async function loadVenuesFromSupabase() {
   const dropdown = document.getElementById('venue-dropdown');
-  if(!dropdown) return;
-
-  // Populate with hardcoded venues immediately
-  const allVenues = [...VENUES.map(v => ({ name: v.name, slug: 'c_'+v.name.toLowerCase().replace(/[^a-z0-9]/g,'_'), color: v.color }))];
-  renderVenueDropdown(dropdown, allVenues);
-
-  // Then merge any additional venues from Supabase
-  try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/ap_clients?select=slug,data&order=id.asc`, {
-      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY }
-    });
-    if(!res.ok) return;
-    const rows = await res.json();
-    if(!rows || rows.length === 0) return;
-
-    rows.forEach(row => {
-      const name = row.data?.name || row.slug;
-      const color = row.data?.color || '#c8f064';
-      if(!allVenues.find(v => v.name.toLowerCase() === name.toLowerCase())) {
-        allVenues.push({ name, slug: row.slug, color });
-      }
-    });
-    renderVenueDropdown(dropdown, allVenues);
-  } catch(e) {
-    console.warn('Venue load failed, using defaults:', e);
+  if(!dropdown) return false;
+  if(authIsSignedOut()) { renderStatusBanners(); return false; }
+  _venueListState = { status: 'loading' };
+  renderStatusBanners();
+  const res = await sbRequest('ap_clients?select=slug,name:data->>name,color:data->>color&order=id.asc');
+  if(!res.ok) {
+    _venueListState = { status: res.reason === 'signedout' ? 'idle' : 'failed', reason: res.reason, http: res.status };
+    renderStatusBanners();
+    return false;
   }
+  const venues = res.rows
+    .filter(r => r && typeof r.slug === 'string' && r.slug)
+    .map(r => ({ name: String(r.name || '').trim() || r.slug, slug: r.slug, color: r.color || '#c8f064' }));
+  renderVenueDropdown(dropdown, venues);
+  _venueListState = { status: venues.length ? 'ok' : 'none', count: venues.length };
+  renderStatusBanners();
+  console.log('[AuditPro] r104 — venue list: ' + venues.length + ' venue' + (venues.length !== 1 ? 's' : ''));
+  return true;
 }
 
 function renderVenueDropdown(dropdown, venues) {
   // Store venues globally for lookup
   window._venueList = venues;
   dropdown.innerHTML = '<option value="">— Select venue —</option>' +
-    venues.map((v, i) => `<option value="${i}">${v.name}</option>`).join('');
+    venues.map((v, i) => `<option value="${i}">${escHtml(v.name)}</option>`).join('');
 }
 
 function onVenueDropdownChange(sel) {
@@ -1244,48 +1243,62 @@ function connectSession() {
   renderAreas();
   showScreen('screen-areas');
 
+  // r104 FIX 3 — "Connected" is said ONLY by loadProductsFromSupabase, once the products have
+  // actually loaded. This toast used to say it here, before the load had even started.
   const lines = Object.values(session.counts).flat().length;
-  if(lines > 0) toast(`↩ Restored ${lines} lines from last session`, true);
-  else toast('Connected to ' + session.client, true);
+  if(lines > 0) toast(`↩ Restored ${lines} lines from last session · loading ${session.client}…`, true);
+  else toast('Loading ' + session.client + '…');
 
   loadProductsFromSupabase();
 }
 
 // ─── PRODUCT SYNC WITH SUPABASE ──────────────────
+// r104 FIX 3 — this used to fail SILENTLY four ways (no config → return; HTTP error → return; no row
+// for the venue → return; any exception → console.warn), and the screen said "Connected to X" before
+// it had even started. Every outcome is now a STATE in _venueLoad, shown persistently by
+// renderStatusBanners: loading · ok · failed (with its reason) · notvisible (the server returned no
+// row for this venue — under B5, a venue this login may not work). "Connected" is toasted ONLY here,
+// after the products are in. A failed master-density read still loads the venue, flagged.
+// r104 FIX 4 — it reads ONLY this venue's products (it used to download every venue's full record),
+// and the slug is the server's: there is no name-derived fallback any more.
 async function loadProductsFromSupabase() {
-  if(!SUPABASE_URL || !SUPABASE_KEY) return;
+  const slug = session.clientId;
+  if(!slug) { _venueLoad = { slug: null, status: 'failed', reason: 'noslug' }; renderStatusBanners(); return false; }
+  _venueLoad = { slug, status: 'loading' };
+  renderStatusBanners();
+  const res = await sbRequest('ap_clients?slug=eq.' + encodeURIComponent(slug) + '&select=slug,products:data->products');
+  if(session.clientId !== slug) return false;   // switched venue while this was on its way: not ours
+  if(!res.ok) {
+    _venueLoad = { slug, status: 'failed', reason: res.reason, http: res.status };
+    renderStatusBanners();
+    console.warn('[AuditPro] r104 — products for ' + slug + ' did NOT load:', res.reason, res.status || '');
+    return false;
+  }
+  if(res.rows.length !== 1) {
+    _venueLoad = { slug, status: 'notvisible' };
+    renderStatusBanners();
+    console.warn('[AuditPro] r104 — the server returned ' + res.rows.length + ' rows for ' + slug + ': not visible to this login');
+    return false;
+  }
   try {
-    // Load from ap_clients directly — this has the real venue products
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/ap_clients?select=slug,data&order=id.asc`, {
-      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY }
-    });
-    if(!res.ok) return;
-    const rows = await res.json();
-
-    // Find the active venue's client record
-    const slug = session.clientId || ('c_' + session.client.toLowerCase().replace(/[^a-z0-9]/g,'_'));
-    const clientRow = rows.find(r => r.slug === slug);
-    if(!clientRow || !clientRow.data) return;
-
     // FIX (r18) — ap_master_products is the single source of truth for density. Load it and
     // override each venue product's density from its matching master row (matched by slug,
     // the same key the DB upserts on). Mirrors the desktop density-merge at load time.
     const mSlug = n => (n||'').toLowerCase().replace(/[^a-z0-9]/g,'_');
     const masterDensity = {};
-    try {
-      const mres = await fetch(`${SUPABASE_URL}/rest/v1/ap_master_products?select=slug,data`, {
-        headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY }
+    const mres = await sbRequest('ap_master_products?select=slug,data');
+    if(mres.ok) {
+      mres.rows.forEach(r => {
+        const dn = r.data && r.data.density;
+        const s  = (r.slug) || mSlug(r.data && (r.data.n||r.data.name));
+        if(s && dn != null && dn !== '') masterDensity[s] = dn;
       });
-      if(mres.ok) {
-        (await mres.json()).forEach(r => {
-          const dn = r.data && r.data.density;
-          const s  = (r.slug) || mSlug(r.data && (r.data.n||r.data.name));
-          if(s && dn != null && dn !== '') masterDensity[s] = dn;
-        });
-      }
-    } catch(e) { console.warn('[AuditPro] master density load failed:', e); }
+    } else {
+      console.warn('[AuditPro] master density load failed:', mres.reason, mres.status || '');
+    }
+    if(session.clientId !== slug) return false;
 
-    const prods = clientRow.data.products || [];
+    const prods = Array.isArray(res.rows[0].products) ? res.rows[0].products : [];
     let added = 0, replaced = 0;
     prods.forEach(p => {
       const name = p.n || p.name;
@@ -1337,14 +1350,22 @@ async function loadProductsFromSupabase() {
     // warning clears itself once the phone has seen the catalogue.
     if(added > 0 || replaced > 0) {
       saveToStorage();
-      if(added > 0) toast(`✓ ${added} products loaded`, true);
-    }
-    if(replaced > 0) {
-      toast(`⚠ ${replaced} phone-created product${replaced!==1?'s':''} replaced by the catalogue — see the warning`, true);
     }
     paintCollisionBanner();
+    _venueLoad = { slug, status: 'ok', count: prods.length,
+                   masterWarn: mres.ok ? null : { reason: mres.reason, http: mres.status } };
+    renderStatusBanners();
+    if(replaced > 0) {
+      toast(`⚠ ${replaced} phone-created product${replaced!==1?'s':''} replaced by the catalogue — see the warning`, true);
+    } else {
+      toast('✓ Connected to ' + session.client + ' · ' + prods.length + ' product' + (prods.length !== 1 ? 's' : ''), true);
+    }
+    return true;
   } catch(e) {
-    console.warn('Product load failed:', e);
+    _venueLoad = { slug, status: 'failed', reason: 'error', detail: String((e && e.message) || e) };
+    renderStatusBanners();
+    console.error('[AuditPro] r104 — product load failed:', e);
+    return false;
   }
 }
 
@@ -1388,17 +1409,15 @@ async function loadProductsFromSupabase() {
 // orphan them. The refusal reports instead, and desktop FIX 4 flags the collision if the
 // row ever reaches the catalogue by another route.
 async function pushProductToSupabase(prod, intent) {
-  if(!SUPABASE_URL || !SUPABASE_KEY) return;
-  // Derive slug: prefer explicit clientId, then derive from venue name, last-resort fallback
-  const slug = session.clientId
-    || ('c_' + (session.client||'').toLowerCase().replace(/[^a-z0-9]/g,'_'));
+  // r104 FIX 4 — the slug is the server's (session.clientId, from the venue list). The name-derived
+  // fallback is gone: with no venue selected there is nothing to write to.
+  const slug = session.clientId;
+  if(!slug) { toast('⚠ Not synced — no venue selected; saved on this phone only'); return; }
   try {
-    // Load current client data
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/ap_clients?slug=eq.${encodeURIComponent(slug)}&select=data`, {
-      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY }
-    });
-    if(!res.ok) { toast('⚠ Sync failed — client not found (slug: ' + slug + ')'); return; }
-    const rows = await res.json();
+    // Load current client data — r104 FIX 2: through the ONE door (the user's token)
+    const res = await sbRequest('ap_clients?slug=eq.' + encodeURIComponent(slug) + '&select=data');
+    if(!res.ok) { toast('⚠ Not synced — ' + syncReasonText(res) + '; saved on this phone only'); return; }
+    const rows = res.rows;
     if(!rows.length) { toast('⚠ Sync failed — no record for ' + slug); return; }
 
     const clientData = rows[0].data || {};
@@ -1481,23 +1500,19 @@ async function pushProductToSupabase(prod, intent) {
       clientData.products.push(prod);
     }
 
-    // Save back via PATCH
-    const patchRes = await fetch(`${SUPABASE_URL}/rest/v1/ap_clients?slug=eq.${encodeURIComponent(slug)}`, {
+    // Save back via PATCH — r104: through the ONE door, and it must PROVE it landed (the r102 rule):
+    // return=representation + select=slug, and a PATCH that changed zero rows is a FAILURE. Under RLS
+    // a blocked update answers 204/[] exactly like a success; r101's return=minimal called that saved.
+    const patchRes = await sbRequest('ap_clients?slug=eq.' + encodeURIComponent(slug) + '&select=slug', {
       method: 'PATCH',
-      headers: {
-        'apikey': SUPABASE_KEY,
-        'Authorization': 'Bearer ' + SUPABASE_KEY,
-        'Content-Type': 'application/json',
-        'Prefer': 'return=minimal'
-      },
+      headers: { 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
       body: JSON.stringify({ data: clientData })
-    });
+    }, { write: true });
     if(patchRes.ok) {
       toast('✓ Synced to ' + (session.client || slug), true);
     } else {
-      const errText = await patchRes.text().catch(()=>'');
-      console.warn('[AuditPro] PATCH failed:', patchRes.status, errText);
-      toast('⚠ Sync failed (' + patchRes.status + ') — saved locally');
+      console.warn('[AuditPro] PATCH failed:', patchRes.reason, patchRes.status || '', writeFailDetail(patchRes));
+      toast('⚠ Not synced — ' + syncReasonText(patchRes) + '; saved on this phone only');
     }
   } catch(e) {
     console.warn('[AuditPro] pushProductToSupabase error:', e);
@@ -1506,8 +1521,9 @@ async function pushProductToSupabase(prod, intent) {
 }
 
 // ─── VENUE SWITCHER ───────────────────────────────
-// Venues list — matches desktop app clients
-const VENUES = [];
+// r104 FIX 4 — it lists the SERVER's venue list (window._venueList, from loadVenuesFromSupabase) and
+// switches by its INDEX. It used to list VENUES, an always-empty array, so its only working control
+// was "type a different venue name", which made a slug out of the typed name.
 
 function toggleVenuePicker() {
   const picker = document.getElementById('venue-picker');
@@ -1526,47 +1542,47 @@ function closeVenuePicker() {
 function renderVenuePicker() {
   const list = document.getElementById('venue-picker-list');
   if(!list) return;
-  list.innerHTML = VENUES.map(v => {
-    const isActive = v.name === session.client;
-    return `<button onclick="switchMobileVenue('${v.name.replace(/'/g,"\\'")}','${v.color}')"
+  renderAuthStatus();
+  const venues = Array.isArray(window._venueList) ? window._venueList : [];
+  if(!venues.length) {
+    list.innerHTML = `<div style="font-size:13px;color:var(--text2);line-height:1.5;padding:4px 2px 12px;">The venue list is not loaded${authIsSignedOut() ? ' — you are signed out' : _netOffline ? ' — no connection' : ''}. Your current count stays on this phone.</div>
+      <button onclick="loadVenuesFromSupabase().then(renderVenuePicker)" style="width:100%;min-height:44px;margin-bottom:8px;padding:12px;background:var(--bg3);border:1px solid var(--border2);border-radius:12px;color:var(--text);font-family:var(--font-ui);font-size:14px;font-weight:600;cursor:pointer;">↻ Reload venue list</button>`;
+    return;
+  }
+  list.innerHTML = venues.map((v, i) => {
+    const isActive = v.slug === session.clientId;
+    return `<button onclick="switchMobileVenueAt(${i})"
       style="width:100%;display:flex;align-items:center;gap:14px;padding:14px 12px;background:${isActive?'var(--bg3)':'none'};border:${isActive?'1px solid var(--border2)':'1px solid transparent'};border-radius:12px;margin-bottom:6px;cursor:pointer;">
-      <div style="width:12px;height:12px;border-radius:50%;background:${v.color};flex-shrink:0;"></div>
-      <span style="font-family:var(--font-ui);font-size:15px;font-weight:${isActive?'700':'500'};color:${isActive?'var(--text)':'var(--text2)'};flex:1;text-align:left;">${v.name}</span>
+      <div style="width:12px;height:12px;border-radius:50%;background:${escHtml(v.color)};flex-shrink:0;"></div>
+      <span style="font-family:var(--font-ui);font-size:15px;font-weight:${isActive?'700':'500'};color:${isActive?'var(--text)':'var(--text2)'};flex:1;text-align:left;">${escHtml(v.name)}</span>
       ${isActive ? '<span style="font-size:18px;">✓</span>' : ''}
     </button>`;
-  }).join('') + `
-    <div style="border-top:1px solid var(--border);margin:8px 0 12px;"></div>
-    <div style="font-size:12px;color:var(--text3);margin-bottom:10px;">Or type a different venue name:</div>
-    <div style="display:flex;gap:8px;">
-      <input id="venue-custom-input" placeholder="Venue name…"
-        style="flex:1;background:var(--bg3);border:1px solid var(--border2);border-radius:10px;padding:12px 14px;color:var(--text);font-family:var(--font-ui);font-size:15px;outline:none;">
-      <button onclick="switchToCustomVenue()" style="padding:12px 16px;background:var(--accent);border:none;border-radius:10px;color:#0d0f12;font-family:var(--font-ui);font-size:14px;font-weight:700;cursor:pointer;">Go</button>
-    </div>`;
+  }).join('');
 }
 
-function switchMobileVenue(name, color) {
+// r104 FIX 4 — replaces switchMobileVenue(name, color) and switchToCustomVenue(), which both built
+// the slug from a NAME. The slug is the server's, carried by the list entry.
+function switchMobileVenueAt(idx) {
+  const v = Array.isArray(window._venueList) ? window._venueList[idx] : null;
+  if(!v || !v.slug) { toast('Venue not found — reload the venue list'); return; }
   closeVenuePicker();
   // Save current venue's count before switching
   saveToStorage();
   // Switch venue
-  session.client   = name;
-  session.clientId = 'c_' + name.toLowerCase().replace(/[^a-z0-9]/g,'_');
+  session.client   = v.name;
+  session.clientId = v.slug;
   // Reset counts then load this venue's saved count
   session.counts = {};
   session.code   = 'AP-' + Math.floor(1000 + Math.random() * 9000);
   loadFromStorage();
   // Update UI
-  document.getElementById('area-client-name').textContent = name;
+  document.getElementById('area-client-name').textContent = v.name;
+  const codeDisp = document.getElementById('session-code-display');
+  if(codeDisp) codeDisp.textContent = session.code;
   renderAreas();
   const lines = Object.values(session.counts).flat().length;
-  toast(lines > 0 ? `Switched to ${name} — ${lines} lines restored` : `Switched to ${name}`, true);
+  toast(lines > 0 ? `Switched to ${v.name} — ${lines} lines restored · loading…` : `Switched to ${v.name} · loading…`, true);
   loadProductsFromSupabase();
-}
-
-function switchToCustomVenue() {
-  const name = document.getElementById('venue-custom-input')?.value.trim();
-  if(!name) return;
-  switchMobileVenue(name, '#c8f064');
 }
 
 // ─── AREAS ───────────────────────────────────────
@@ -2913,15 +2929,21 @@ async function syncWithCode(code) {
   // Update session code and push to Supabase
   session.code = code;
   document.getElementById('sync-code-val').textContent       = code;
-  document.getElementById('export-code-display').textContent = code;
+  // r104 — #export-code-display does not exist, so this line threw and the count was never sent.
+  const _exp = document.getElementById('export-code-display');
+  if(_exp) _exp.textContent = code;
   // Rebuild CSV and push
   const areas = Object.keys(session.counts).filter(a=>session.counts[a].length>0);
   let csv = `Client,${session.client}\nClientId,${session.clientId||''}\nSessionCode,${code}\n\nProduct,Category,Area,Quantity,Unit,Method\n`;
   areas.forEach(a=>session.counts[a].forEach(r=>{
     csv += `"${r.name}","${r.cat}","${a}",${r.qty},"${r.unit}","${r.method}"\n`;
   }));
-  await pushCountToSupabase(csv);
-  toast('✓ Count synced with code ' + code, true);
+  // r104 FIX 5 — this code came from the DESKTOP, so it is never swapped for a new one: if another
+  // count already holds it, the push refuses and says so. The toast reports what happened; it used to
+  // say "synced" whatever the push did.
+  const r = await pushCountToSupabase(csv, { renewCode: false });
+  if(r && r.ok) toast('✓ Count synced with code ' + code, true);
+  else          toast('Not synced — see the message on this screen');
 }
 let _fieldScanStream = null;
 let _fieldScanInterval = null;
@@ -3793,22 +3815,28 @@ async function showSiteInfo() {
   showScreen('screen-siteinfo');
   renderSiteInfo(siteInfoData); // render cached if available
 
-  // Try to load from Supabase
-  if(SUPABASE_URL && SUPABASE_KEY) {
-    try {
-      const slug = session.clientId || ('c_' + session.client.toLowerCase().replace(/[^a-z0-9]/g,'_'));
-      const res  = await fetch(`${SUPABASE_URL}/rest/v1/ap_clients?slug=eq.${encodeURIComponent(slug)}&select=data`, {
-        headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY }
-      });
-      if(res.ok) {
-        const rows = await res.json();
-        if(rows.length) {
-          siteInfoData = rows[0].data?.info || null;
-          renderSiteInfo(siteInfoData);
-        }
-      }
-    } catch(e) { console.log('Site info load failed:', e); }
-  }
+  // r104 — through the ONE door, with the server's slug (no name-derived fallback), reading ONLY the
+  // info field. A failed load says so: it used to leave "Not set up in desktop app yet" on screen,
+  // which reads as a fact about the venue.
+  const stEl = document.getElementById('siteinfo-status');
+  const say  = (msg, bad) => {
+    if(!stEl) return;
+    stEl.textContent = msg || '';
+    stEl.style.display = msg ? 'block' : 'none';
+    stEl.style.color = bad ? '#ffb4b4' : 'var(--text2)';
+    stEl.style.background = bad ? 'rgba(240,80,80,0.10)' : 'var(--bg3)';
+    stEl.style.border = '1px solid ' + (bad ? 'rgba(240,80,80,0.40)' : 'var(--border2)');
+  };
+  const slug = session.clientId;
+  if(!slug) { say('No venue is selected.', true); return; }
+  say('Loading site info…', false);
+  const res = await sbRequest('ap_clients?slug=eq.' + encodeURIComponent(slug) + '&select=info:data->info');
+  if(session.clientId !== slug) return;
+  if(!res.ok) { say('⚠ Site info did NOT load — ' + syncReasonText(res) + '. What is shown may be out of date or missing.', true); return; }
+  if(!res.rows.length) { say('⚠ This venue is not visible to this login, so its site info cannot be shown.', true); return; }
+  siteInfoData = res.rows[0].info || null;
+  say('', false);
+  renderSiteInfo(siteInfoData);
 }
 
 function renderSiteInfo(info) {
@@ -3897,13 +3925,495 @@ function toggleSensitive(btn) {
 }
 
 // Supabase connection for mobile
-// r101 — the PUBLISHABLE key (sb_publishable_…), replacing the legacy anon JWT, which
-// Supabase switches off together with the old service-role key. Public by design; every
-// request below sends it as both `apikey` and `Authorization: Bearer` — Supabase accepts a
-// publishable key in Authorization only when the two are identical. It must equal
-// index.html's SUPABASE_CONFIG.key.
+// r101 — the PUBLISHABLE key (sb_publishable_…), replacing the legacy anon JWT. Public by design.
+// It must equal index.html's SUPABASE_CONFIG.key, and this is the ONLY copy in this file.
+// r104 (B3b) — it goes in `apikey` ONLY. The bearer is the signed-in login's access token (sbHeaders),
+// or there is no request at all. It is never the bearer, not even on supabase-js's own token
+// requests (authFetch strips it).
 const SUPABASE_URL = 'https://hjtguzieguogfjbwikwt.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_rC9un0QvazwYtQMdFbBGxw_k3D2q6_t';
+
+// ═══ r104 (B3b) — SIGN-IN ON THE PHONE, ONE SUPABASE DOOR, AND PERSISTENT STATES ═══════════════
+// Mirrors the desktop's r102 (docs/auth-design.md §4, CLAUDE.md "Sign-in"):
+//   • supabase-js 2.118.0 for AUTH ONLY (_sb). Its session is the default localStorage entry
+//     sb-<ref>-auth-token, so ONE sign-in per device survives closing the app and refreshes itself.
+//   • every Supabase request goes through sbFetch → sbHeaders: apikey = the publishable key,
+//     Authorization = Bearer <user token>. No token → refused HERE, nothing sent. A 401 → one shared
+//     refresh → one retry; refresh failed → signed out. Supabase Auth UNREACHABLE is "offline", never
+//     "signed out" (no signal in a cool room must not send the counter for their password).
+//   • COUNTING NEVER TOUCHES ANY OF THIS. No function in the scan / search / weigh / addItem path
+//     checks a session or makes a request (the r104 harness proves zero requests while counting).
+//     Only the venue list, the product load, product pushes, site info and the count sync need one.
+//   • the states are PERSISTENT banners, never a 2-second toast: signed out · offline · signed in
+//     but no venues assigned · venue list failed · a venue that did not load or is not visible.
+let _sb             = null;   // the supabase-js client — AUTH ONLY, never a data call
+let _authUser       = null;   // { id, email } of the signed-in login
+let _authLastUserId = null;   // the last login that signed in, kept across a sign-out
+let _authSignedOut  = null;   // null = not decided yet · false = signed in · { reason, at } = signed out
+let _authSigningOut = false;  // the user pressed Sign out
+let _authRefreshing = null;   // the ONE refresh in flight, shared by every request that hit a 401
+let _authLibMissing = false;  // supabase-js did not load (no connection, or failed its integrity check)
+let _authBootRetry  = null;   // the 61 s self-retry of authBoot while a stored login cannot be renewed
+let _netOffline     = false;  // the last request could not reach the server, or the phone says offline
+let _venueListState = { status: 'idle' };   // idle · loading · ok · none · failed
+let _venueLoad      = { status: 'idle' };   // for session.clientId: idle · loading · ok · failed · notvisible
+const SB_TIMEOUT_MS = 20000;  // a data request that has not answered in 20 s is treated as "no connection"
+
+function authIsSignedOut() { return !!_authSignedOut; }
+function authSignedOutError() { const e = new Error('Signed out — nothing was sent'); e._signedout = true; return e; }
+function authNetError(e) {
+  return new TypeError('Could not reach Supabase to renew the sign-in' + (e && e.message ? ': ' + e.message : ''));
+}
+function authIsNetFailure(err) { return !!(err && err.name === 'AuthRetryableFetchError'); }
+
+// supabase-js sends "Authorization: Bearer <publishable key>" on its token grants. Removed here;
+// nothing else is touched (measured for r102: the token endpoint answers identically without it).
+function authFetch(input, init) {
+  const o = Object.assign({}, init || {});
+  const h = new Headers(o.headers || {});
+  if (h.get('Authorization') === 'Bearer ' + SUPABASE_KEY) h.delete('Authorization');
+  o.headers = h;
+  return fetch(input, o);
+}
+
+function authInitClient() {
+  if (_sb) return true;
+  const lib = (typeof supabase !== 'undefined' && supabase && typeof supabase.createClient === 'function') ? supabase : null;
+  if (!lib || !SUPABASE_URL || !SUPABASE_KEY) return false;
+  _sb = lib.createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth:   { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+    global: { fetch: authFetch },
+  });
+  _sb.auth.onAuthStateChange((event, s) => {
+    // Deliberately synchronous: supabase-js warns that awaiting its own calls in here can deadlock.
+    if (s && s.user) _authUser = { id: s.user.id, email: s.user.email || '' };
+    if (event === 'SIGNED_OUT' && !_authSigningOut) {
+      // The stored login ENDED without the user asking: its refresh token expired or was revoked.
+      _authUser = null;
+      enterSignedOut('session_ended');
+    }
+    renderAuthStatus();
+  });
+  return true;
+}
+
+// The ONE way into the signed-out state. Idempotent: the first reason is the one kept. Counting carries
+// on; only sync is refused. With no venue open there is nothing to keep working on, so the sign-in
+// card opens by itself; mid-count it does NOT (a card over the count screen could swallow a scan).
+function enterSignedOut(reason) {
+  if (authIsSignedOut()) return;
+  _authSignedOut = { reason: reason || 'signed_out', at: Date.now() };
+  console.warn('[AuditPro] r104 — SIGNED OUT (' + _authSignedOut.reason + '). Counts stay on this phone; nothing syncs until you sign in.');
+  renderAuthStatus();
+  renderStatusBanners();
+  if (!session.clientId && reason !== 'signed_out') showSignInScreen();
+}
+
+function authSignedIn(s) {
+  const id = s.user.id;
+  const switched = !!_authLastUserId && _authLastUserId !== id;
+  _authUser       = { id: id, email: s.user.email || '' };
+  _authLastUserId = id;
+  _authSignedOut  = false;
+  _authLibMissing = false;
+  console.log('[AuditPro] r104 — signed in as ' + (_authUser.email || _authUser.id));
+  hideSignInScreen();
+  renderAuthStatus();
+  renderStatusBanners();
+  // A DIFFERENT login: start clean, so nothing loaded for the previous login stays in memory. The
+  // count on screen is saved first; it lives in this phone's storage, not in the login.
+  if (switched) { if (session.clientId) saveToStorage(); location.reload(); return; }
+  // The same login (or the first): load what is missing, and nothing else.
+  if (_venueListState.status !== 'ok') loadVenuesFromSupabase();
+  if (session.clientId && _venueLoad.status !== 'ok' && _venueLoad.status !== 'loading') loadProductsFromSupabase();
+}
+
+async function authBoot() {
+  if (!authInitClient()) {
+    _authLibMissing = true;
+    enterSignedOut('library_missing');
+    showSignInScreen('The sign-in library did not load: no connection, or the file failed its integrity '
+      + 'check. Counts already on this phone are safe. Reload the app when you have signal.');
+    return;
+  }
+  let s = null, net = false;
+  try {
+    const r = await _sb.auth.getSession();
+    s = r && r.data ? r.data.session : null;
+    if (!s && r && r.error && authIsNetFailure(r.error)) net = true;
+  } catch (e) {
+    console.error('[AuditPro] r104 — reading the stored sign-in failed:', e);
+  }
+  if (s && s.access_token && s.user) { authSignedIn(s); return; }
+  if (net) {
+    // A stored login exists, but renewing it needs the network and there is none. That is OFFLINE,
+    // not signed out: the login is still good. The 'online' listener runs this again — but supabase-js
+    // answers a renewal retried within 60 s of a failed one from a CACHED failure, sending nothing
+    // (read in the 2.118.0 bundle: lastRefreshFailure). So it also retries itself every 61 s, and a
+    // phone that walks back into signal renews within a minute even with no 'online' event.
+    netMarkOffline();
+    renderAuthStatus();
+    renderStatusBanners();
+    if (!_authBootRetry) _authBootRetry = setTimeout(() => { _authBootRetry = null; if (_authSignedOut === null) authBoot(); }, 61000);
+    return;
+  }
+  enterSignedOut('no_session');
+  showSignInScreen();
+}
+
+// ── the token, the headers, the ONE door ──────────────────────────────────────────────────────────
+async function sbAccessToken() {
+  if (authIsSignedOut() || !_sb) return null;
+  let r;
+  try { r = await _sb.auth.getSession(); }
+  catch (e) { throw authNetError(e); }
+  if (r && r.error && authIsNetFailure(r.error)) throw authNetError(r.error);
+  const t = r && r.data && r.data.session ? r.data.session.access_token : null;
+  return (typeof t === 'string' && t !== '' && t !== SUPABASE_KEY) ? t : null;
+}
+
+// r104 FIX 2 — the ONE Supabase header builder (r101 had eight inline blocks). NULL — never the
+// publishable key as a fallback — when no one is signed in. `extra` may add Content-Type / Prefer; it
+// can never replace apikey or Authorization, which are written last.
+async function sbHeaders(extra) {
+  const token = await sbAccessToken();
+  if (!token) return null;
+  return Object.assign({}, extra || {}, {
+    'apikey':        SUPABASE_KEY,
+    'Authorization': 'Bearer ' + token,
+  });
+}
+
+// One refresh, shared by every request that hit a 401 at the same moment.
+// → 'ok' | 'failed' (the login is over) | 'network' (Supabase Auth could not be reached).
+function authRefreshOnce(staleToken) {
+  if (!_sb) return Promise.resolve('failed');
+  if (!_authRefreshing) {
+    _authRefreshing = (async () => {
+      let r = null;
+      try { r = await _sb.auth.refreshSession(); } catch (e) { return 'network'; }
+      if (r && !r.error && r.data && r.data.session && r.data.session.access_token) return 'ok';
+      if (r && r.error && authIsNetFailure(r.error)) return 'network';
+      // Another tab may have refreshed first, in which case supabase-js discards this refresh. A NEWER
+      // token in storage is a success, not a sign-out.
+      try {
+        const g = await _sb.auth.getSession();
+        const t = g && g.data && g.data.session ? g.data.session.access_token : null;
+        if (t && t !== staleToken) return 'ok';
+      } catch (e) { /* fall through */ }
+      return 'failed';
+    })().then(out => { _authRefreshing = null; return out; });
+  }
+  return _authRefreshing;
+}
+
+// r104 FIX 2 — the ONE Supabase fetch. Every /rest/v1 request on the phone goes through here.
+// It THROWS a signed-out error (e._signedout) when there is no token — nothing is sent — and a
+// TypeError/AbortError when the server cannot be reached (including the 20 s timeout).
+async function sbFetch(url, init) {
+  const send = async () => {
+    const headers = await sbHeaders(init && init.headers);
+    if (!headers) { enterSignedOut('no_session'); throw authSignedOutError(); }
+    const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), SB_TIMEOUT_MS) : null;
+    try {
+      const r = await fetch(url, Object.assign({}, init || {}, { headers: headers }, ctl ? { signal: ctl.signal } : {}));
+      return { r: r, token: headers['Authorization'].slice(7) };
+    } finally { if (timer) clearTimeout(timer); }
+  };
+  let a = await send();
+  if (a.r.status !== 401) return a.r;
+  console.warn('[AuditPro] r104 — Supabase answered 401; renewing the sign-in once and retrying once:',
+    await a.r.clone().text().catch(() => ''));
+  const renewed = await authRefreshOnce(a.token);
+  if (renewed === 'network') throw authNetError(null);
+  if (renewed !== 'ok') { enterSignedOut('refresh_failed'); throw authSignedOutError(); }
+  a = await send();
+  if (a.r.status !== 401) return a.r;
+  console.error('[AuditPro] r104 — still 401 with a freshly renewed sign-in:', await a.r.clone().text().catch(() => ''));
+  enterSignedOut('rejected_after_refresh');
+  throw authSignedOutError();
+}
+
+// The ONE place a request becomes an outcome — the desktop's r98 { ok, rows, reason, status } shape:
+//   'ok' · 'http' (the server answered an error) · 'unreachable' (no answer at all) ·
+//   'signedout' (refused here, nothing sent) · 'norows' (a WRITE that changed no row).
+// opts.write: the request asked for its rows back, and zero rows is a FAILURE (the r102 rule).
+async function sbRequest(path, init, opts) {
+  const o = opts || {};
+  const method = (init && init.method) || 'GET';
+  try {
+    const r = await sbFetch(SUPABASE_URL + '/rest/v1/' + path, init || {});
+    netMarkOnline();
+    if (!r.ok) {
+      const text = await r.text().catch(() => '');
+      console.warn('[AuditPro] r104 —', method, path.split('?')[0], 'HTTP', r.status, text);
+      return { ok: false, rows: null, reason: 'http', status: r.status, error: new Error(text || ('HTTP ' + r.status)) };
+    }
+    const rows = await r.json().catch(() => null);
+    if (!Array.isArray(rows)) {
+      return { ok: false, rows: null, reason: o.write ? 'norows' : 'http', status: r.status,
+               error: new Error('the server answered ' + r.status + ' without a list of rows') };
+    }
+    if (o.write && rows.length === 0) {
+      console.warn('[AuditPro] r104 —', method, path.split('?')[0], 'answered ' + r.status + ' but changed NO row');
+      return { ok: false, rows: rows, reason: 'norows', status: r.status,
+               error: new Error('the database accepted the request but changed no row') };
+    }
+    return { ok: true, rows: rows, reason: 'ok', status: r.status, error: null };
+  } catch (e) {
+    if (e && e._signedout) return { ok: false, rows: null, reason: 'signedout', status: 0, error: e };
+    netMarkOffline();
+    console.warn('[AuditPro] r104 —', method, path.split('?')[0], 'could not reach the server:', e && e.message);
+    // renew: the failure was RENEWING the login (it may be supabase-js's 60 s cached failure, sent
+    // nothing at all, even though the phone has signal again).
+    const renew = !!(e && /renew the sign-in/.test(e.message || ''));
+    return { ok: false, rows: null, reason: 'unreachable', status: 0, error: e, renew: renew };
+  }
+}
+
+// The human reading of an outcome that did not land, for every message that needs one.
+function syncReasonText(res) {
+  const r = res || {};
+  if (r.reason === 'signedout')   return 'you are signed out, so nothing was sent';
+  if (r.reason === 'unreachable' && r.renew) return 'no connection — or, if you have signal again, the sign-in is still renewing after being offline: try again in a minute';
+  if (r.reason === 'unreachable') return 'no connection to the server';
+  if (r.reason === 'http')        return 'the server refused it (HTTP ' + (r.status || '?') + ')';
+  if (r.reason === 'norows')      return 'the server accepted it but saved no row';
+  if (r.reason === 'noslug')      return 'no venue is selected';
+  if (r.reason === 'error')       return 'the answer could not be read';
+  return 'it failed (' + (r.reason || 'unknown') + ')';
+}
+function writeFailDetail(res) { return String((res && res.error && res.error.message) || ''); }
+
+// ── network state ─────────────────────────────────────────────────────────────────────────────
+function netMarkOffline() { if (_netOffline) return; _netOffline = true;  renderStatusBanners(); }
+function netMarkOnline()  { if (!_netOffline) return; _netOffline = false; renderStatusBanners(); }
+// Signal came back: retry exactly what is missing — the sign-in check, the venue list, this venue.
+function netReconnected() {
+  netMarkOnline();
+  if (_authSignedOut === null && !_authLibMissing) { authBoot(); return; }
+  if (authIsSignedOut()) return;
+  if (_venueListState.status !== 'ok') loadVenuesFromSupabase();
+  if (session.clientId && (_venueLoad.status === 'failed' || _venueLoad.status === 'notvisible')) loadProductsFromSupabase();
+}
+
+// ── r104 FIX 3 — the persistent states, painted into every screen at once ─────────────────────
+// ONE list, ONE wording, five hosts — the r90 collision-banner pattern, so no screen can disagree.
+const STATUS_BANNER_HOSTS = ['status-banner-connect', 'status-banner-areas', 'status-banner-count',
+                             'status-banner-review', 'status-banner-sync'];
+// The two state objects carry the HTTP code as `http` (their `status` is the state itself).
+const stateReason = s => syncReasonText({ reason: s && s.reason, status: s && s.http });
+function statusBannerItems(host) {
+  const out = [];
+  const who = _authUser && _authUser.email ? _authUser.email : 'this login';
+  const venue = session.client || 'This venue';
+  if (_authSignedOut === null && !_authLibMissing) {
+    // Deciding. Renewing a stored login with no signal makes supabase-js retry for ~25 s before it
+    // gives up, so this must say something meanwhile rather than show a blank screen.
+    out.push({ tone: 'grey', title: 'Checking your sign-in…', body: _netOffline ? 'No connection — counts already on this phone are safe.' : '' });
+  }
+  if (_authLibMissing) {
+    out.push({ tone: 'red', title: 'Sign-in could not load',
+      body: 'No connection, or the sign-in file failed its check. Counts on this phone are safe; reload the app when you have signal.' });
+  } else if (authIsSignedOut()) {
+    out.push({ tone: 'red', title: 'You are signed out',
+      body: 'Counts are safe on this phone; sign in to sync.' + (host === 'status-banner-sync' ? ' Download CSV below still works.' : ''),
+      action: { label: 'Sign in', on: 'showSignInScreen()' } });
+  }
+  if (_netOffline) {
+    out.push({ tone: 'amber', title: 'Offline',
+      body: 'Counting works and is saved on this phone. Sync when you have signal.' });
+  }
+  if (host === 'status-banner-connect' && !authIsSignedOut()) {
+    const v = _venueListState;
+    if (v.status === 'none') {
+      out.push({ tone: 'amber', title: 'Signed in but no venues assigned',
+        body: who + ' can see no venues. Ask the owner to give this login a venue.' });
+    } else if (v.status === 'failed' && !(v.reason === 'unreachable' && _netOffline)) {
+      out.push({ tone: 'red', title: 'Venues could not be loaded',
+        body: 'The venue list did not load: ' + stateReason(v) + '.', action: { label: 'Retry', on: 'loadVenuesFromSupabase()' } });
+    } else if (v.status === 'loading') {
+      out.push({ tone: 'grey', title: 'Loading venues…', body: '' });
+    }
+  }
+  if (host !== 'status-banner-connect' && session.clientId) {
+    const L = _venueLoad;
+    if (L.status === 'failed' && L.reason !== 'signedout') {
+      out.push({ tone: 'red', title: venue + ' did NOT load',
+        body: 'Its products could not be loaded: ' + stateReason(L) + '. Search and scan will not find its catalogue products until it loads. Counts already on this phone are safe.',
+        action: { label: 'Retry', on: 'loadProductsFromSupabase()' } });
+    } else if (L.status === 'notvisible') {
+      out.push({ tone: 'red', title: venue + ' is not visible to ' + who,
+        body: 'The server returned no record for this venue, so its products did not load. Ask the owner to give this login access. Counts already on this phone are safe.',
+        action: { label: 'Retry', on: 'loadProductsFromSupabase()' } });
+    } else if (L.status === 'ok' && L.masterWarn) {
+      out.push({ tone: 'amber', title: 'Master densities did not load',
+        body: 'Products loaded with this venue\'s own densities: ' + stateReason(L.masterWarn) + '. Weighed counts are converted on the desktop, from master.' });
+    }
+  }
+  return out;
+}
+function statusBannerHTML(items) {
+  const TONE = {
+    red:   { bg: 'rgba(240,80,80,0.10)',  bd: 'rgba(240,80,80,0.40)',  fg: '#ff6b6b' },
+    amber: { bg: 'rgba(240,192,64,0.08)', bd: 'rgba(240,192,64,0.35)', fg: 'var(--amber)' },
+    grey:  { bg: 'var(--bg3)',            bd: 'var(--border2)',        fg: 'var(--text2)' },
+  };
+  return items.map(it => {
+    const t = TONE[it.tone] || TONE.grey;
+    return `<div role="status" style="margin:12px 16px;padding:12px 13px;border-radius:12px;background:${t.bg};border:1px solid ${t.bd};">
+      <div style="color:${t.fg};font-family:var(--font-ui);font-size:13px;font-weight:700;">${escHtml(it.title)}</div>
+      ${it.body ? `<div style="color:var(--text2);font-family:var(--font-ui);font-size:12.5px;line-height:1.5;margin-top:4px;">${escHtml(it.body)}</div>` : ''}
+      ${it.action ? `<button onclick="${it.action.on}" style="min-height:44px;margin-top:9px;padding:10px 16px;border-radius:10px;border:1px solid ${t.bd};background:var(--bg3);color:var(--text);font-family:var(--font-ui);font-size:14px;font-weight:700;cursor:pointer;touch-action:manipulation;">${escHtml(it.action.label)}</button>` : ''}
+    </div>`;
+  }).join('');
+}
+function renderStatusBanners() {
+  STATUS_BANNER_HOSTS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = statusBannerHTML(statusBannerItems(id));
+  });
+  // The session strip on the areas screen: its dot used to pulse green whatever had happened.
+  const dot = document.getElementById('venue-load-dot');
+  const txt = document.getElementById('venue-load-text');
+  const L = _venueLoad;
+  const ok = L.status === 'ok';
+  if (dot) dot.style.background = ok ? 'var(--green)' : (L.status === 'loading' || L.status === 'idle') ? 'var(--amber)' : 'var(--red)';
+  if (txt) txt.textContent = ok ? '· ' + L.count + ' product' + (L.count !== 1 ? 's' : '')
+                           : L.status === 'loading' ? '· loading products…'
+                           : (L.status === 'failed' || L.status === 'notvisible') ? '· ⚠ products not loaded' : '';
+}
+
+// ── the sign-in card ─────────────────────────────────────────────────────────────────────────
+// Email + password only. No sign-up anywhere (public sign-up is OFF in Supabase) and no password
+// reset: a forgotten password is set again by the owner, in Supabase.
+function showSignInScreen(note) {
+  let o = document.getElementById('auth-screen');
+  if (!o) {
+    o = document.createElement('div');
+    o.id = 'auth-screen';
+    o.style.cssText = 'position:fixed;inset:0;z-index:600;background:rgba(8,9,12,0.92);display:flex;'
+      + 'align-items:flex-start;justify-content:center;padding:calc(var(--safe-top) + 40px) 16px 24px;overflow-y:auto;';
+    o.innerHTML = ''
+      + '<form id="auth-form" onsubmit="authSubmitSignIn(event); return false;" '
+      +   'style="background:var(--bg2);border:1px solid var(--border2);border-radius:16px;padding:24px 20px;width:100%;max-width:400px;">'
+      + '<div style="font-size:22px;font-weight:700;color:var(--text);margin-bottom:6px;">Sign in</div>'
+      + '<div style="font-size:13px;color:var(--text2);margin-bottom:16px;line-height:1.5;">Sign in once on this phone. '
+      +   'It stays signed in, and counting never needs signal — only loading venues and syncing do.</div>'
+      + '<div id="auth-note" style="display:none;font-size:12.5px;color:var(--amber);background:rgba(240,192,64,0.08);'
+      +   'border:1px solid rgba(240,192,64,0.35);border-radius:10px;padding:10px 12px;margin-bottom:14px;line-height:1.5;"></div>'
+      + '<div class="form-group-m"><label class="lbl-m" for="auth-email">Email</label>'
+      +   '<input class="inp-m" type="email" id="auth-email" name="email" autocomplete="username" autocapitalize="none" '
+      +   'autocorrect="off" spellcheck="false" inputmode="email" style="font-size:16px;" required></div>'
+      + '<div class="form-group-m"><label class="lbl-m" for="auth-password">Password</label>'
+      +   '<input class="inp-m" type="password" id="auth-password" name="password" autocomplete="current-password" style="font-size:16px;" required></div>'
+      + '<div id="auth-msg" role="alert" style="min-height:18px;font-size:13px;color:var(--red);margin:2px 0 10px;line-height:1.45;"></div>'
+      + '<button type="submit" id="auth-submit" class="btn btn-primary">Sign in</button>'
+      + '<button type="button" id="auth-close" class="btn btn-secondary" onclick="hideSignInScreen()" '
+      +   'style="margin-top:10px;display:none;">Not now — keep counting (nothing syncs)</button>'
+      + '<div style="font-size:11.5px;color:var(--text3);margin-top:14px;line-height:1.5;">There is no sign-up here and no '
+      +   '"forgot password" link. If a password is forgotten, the owner sets a new one in Supabase.</div>'
+      + '</form>';
+    document.body.appendChild(o);
+  }
+  const n = document.getElementById('auth-note');
+  if (n) {
+    const text = note || (_netOffline ? 'No connection right now — signing in needs signal.' : '');
+    n.textContent = text; n.style.display = text ? 'block' : 'none';
+  }
+  const close = document.getElementById('auth-close');
+  if (close) close.style.display = session.clientId ? 'block' : 'none';
+  o.style.display = 'flex';
+  setTimeout(() => {
+    const em = document.getElementById('auth-email');
+    const target = (em && em.value) ? document.getElementById('auth-password') : em;
+    if (target && target.focus) target.focus();
+  }, 50);
+}
+function hideSignInScreen() {
+  const o = document.getElementById('auth-screen');
+  if (o) o.style.display = 'none';
+}
+
+async function authSubmitSignIn(ev) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  const emailEl = document.getElementById('auth-email');
+  const pwEl    = document.getElementById('auth-password');
+  const msg     = document.getElementById('auth-msg');
+  const btn     = document.getElementById('auth-submit');
+  const say = t => { if (msg) msg.textContent = t; };
+  const email    = String((emailEl && emailEl.value) || '').trim();
+  const password = String((pwEl && pwEl.value) || '');
+  if (!email || !password) { say('Enter your email and password.'); return false; }
+  if (!authInitClient()) { say('The sign-in library did not load. Reload the app when you have signal.'); return false; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Signing in…'; }
+  say('');
+  let r;
+  try { r = await _sb.auth.signInWithPassword({ email: email, password: password }); }
+  catch (e) { r = { data: null, error: e }; }
+  if (btn) { btn.disabled = false; btn.textContent = 'Sign in'; }
+  const s = r && r.data ? r.data.session : null;
+  if ((r && r.error) || !s || !s.user || !s.access_token) {
+    if (r && r.error && authIsNetFailure(r.error)) netMarkOffline();
+    say(authSignInErrorText(r && r.error));
+    return false;
+  }
+  if (pwEl) pwEl.value = '';
+  netMarkOnline();
+  authSignedIn(s);
+  return true;
+}
+function authSignInErrorText(err) {
+  if (!err) return 'Sign-in did not return a session. Try again.';
+  if (authIsNetFailure(err)) return 'No connection to the sign-in server. Try again when you have signal.';
+  if (err.code === 'invalid_credentials' || /invalid login credentials/i.test(err.message || '')) {
+    return 'That email and password do not match a login.';
+  }
+  return 'Sign-in failed: ' + (err.message || String(err));
+}
+
+// ── "signed in as", and sign-out ─────────────────────────────────────────────────────────────
+const AUTH_STATUS_HOSTS = ['auth-status-connect', 'auth-status-picker', 'auth-status-sync'];
+function renderAuthStatus() {
+  const link = 'background:none;border:none;padding:10px 6px;min-height:44px;font-size:13px;color:var(--accent);'
+    + 'cursor:pointer;text-decoration:underline;font-family:var(--font-ui);';
+  let html = '';
+  if (_authUser && _authSignedOut === false) {
+    const who = escHtml(_authUser.email || _authUser.id);
+    html = '<div style="display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--text3);margin-top:14px;">'
+      + '<span>Signed in as <span style="color:var(--text2);">' + who + '</span></span>'
+      + '<button onclick="authSignOut()" style="' + link + '">Sign out</button></div>';
+  } else if (authIsSignedOut()) {
+    html = '<div style="display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;margin-top:14px;">'
+      + '<span style="color:var(--amber);">Signed out</span>'
+      + '<button onclick="showSignInScreen()" style="' + link + '">Sign in</button></div>';
+  } else if (_netOffline) {
+    html = '<div style="text-align:center;font-size:12px;color:var(--text3);margin-top:14px;">Sign-in not checked — no connection</div>';
+  }
+  AUTH_STATUS_HOSTS.forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = html; });
+}
+
+// Signs out THIS PHONE only (scope 'local'). It does NOT reload and does NOT touch the count: the
+// count is this phone's, not the login's. Sync is refused until someone signs in again.
+async function authSignOut() {
+  if (!confirm('Sign out of this phone?\n\nCounts stay saved on this phone. Signing in again is needed to load venues or sync.')) return false;
+  _authSigningOut = true;
+  if (session.clientId) saveToStorage();
+  if (_sb) {
+    // In 2.118.0 supabase-js removes the stored login even when its logout request fails.
+    try { await _sb.auth.signOut({ scope: 'local' }); }
+    catch (e) { console.warn('[AuditPro] r104 — the sign-out request failed:', e); }
+    // Belt and braces: the stored login must not survive.
+    try { if (_sb.auth.storageKey && typeof localStorage !== 'undefined') localStorage.removeItem(_sb.auth.storageKey); }
+    catch (e) { /* storage blocked — nothing was stored then */ }
+  }
+  _authSigningOut = false;
+  _authUser = null;
+  enterSignedOut('signed_out');
+  toast('Signed out — counts are safe on this phone');
+  return true;
+}
 // ─── SCALE DEBUG PANEL — raw BLE protocol capture ─────────────────────────
 // Purely additive instrumentation: parseScaleValue() and all commit logic are left
 // untouched (FIX 4). onScaleReading() records _scaleDbgCtx (ms timestamp + source
@@ -4093,59 +4603,122 @@ async function acceptAndSync() {
   document.getElementById('csv-preview').textContent = csv.split('\n').slice(4,12).join('\n')+(lines>7?'\n…':'');
 
   // Push to Supabase so desktop can import by code
-  await pushCountToSupabase(csv);
+  // r104 — the outcome is reported, not assumed. This toast used to say "Count accepted — ready to
+  // sync" whatever the push did, overwriting its failure message.
+  const pushed = await pushCountToSupabase(csv, { renewCode: true });
 
   showScreen('screen-sync');
-  toast('Count accepted — ready to sync', true);
+  renderStatusBanners();
+  renderAuthStatus();
+  if(pushed && pushed.ok) toast('✓ Count synced — enter ' + pushed.code + ' on desktop', true);
+  else                    toast('Not synced — the count is safe on this phone; see the message');
 }
 
-async function pushCountToSupabase(csv) {
-  if(!SUPABASE_URL || !SUPABASE_KEY) return;
-
+// r104 FIX 5 — the count carries its VENUE (client_slug, the server's slug) and is written so that it
+// can never silently leave a duplicate or touch another venue's count. r101 sent DELETE ?code=X and
+// then POST, unchecked: the DELETE removed ANY venue's count holding that code, and if the POST then
+// failed, the count was gone from the server with "Sync failed" as the only trace.
+//   1. a plain INSERT (no on_conflict — UNIQUE (code) stays exactly as B1 left it). A new code lands.
+//   2. the code already exists (409, 23505) → a PATCH filtered on code AND this venue's client_slug, so
+//      it can only ever update THIS venue's own earlier sync of the count (a re-sync after an edit).
+//   3. that PATCH changed no row → the code belongs to ANOTHER venue's count, or to an untagged one
+//      from an older phone. It is left untouched. A phone-made code is replaced by a new one and the
+//      count is inserted under it (opts.renewCode); a code typed from the desktop is refused instead.
+// Every write asks for its row back (return=representation), and zero rows is a failure. Nothing is
+// ever deleted. Signed out → refused here, nothing sent, the count kept; Download CSV still works.
+// Returns { ok, reason, code }.
+async function pushCountToSupabase(csv, opts) {
+  const o = opts || {};
   const statusEl = document.getElementById('sync-status-row');
   const show = (msg, color='var(--green)') => {
     if(statusEl) { statusEl.textContent = msg; statusEl.style.color = color; statusEl.style.display = 'block'; statusEl.style.borderColor = color === 'var(--green)' ? 'rgba(91,227,180,0.2)' : 'rgba(240,80,80,0.2)'; statusEl.style.background = color === 'var(--green)' ? 'rgba(91,227,180,0.08)' : 'rgba(240,80,80,0.08)'; }
   };
+  const RED = 'var(--red)';
+  const failed = (res, what) => {
+    const why = res.reason === 'signedout'   ? 'you are signed out. The count is safe on this phone — sign in to sync'
+              : res.reason === 'unreachable' && res.renew ? 'no connection — or, if you have signal again, the sign-in is still renewing after being offline. The count is safe on this phone — try again in a minute'
+              : res.reason === 'unreachable' ? 'no connection. The count is safe on this phone — sync again when you have signal'
+              : res.reason === 'norows'      ? 'the server accepted it but saved no row'
+              : 'the server refused it (HTTP ' + (res.status || '?') + ')' + (writeFailDetail(res) ? ': ' + writeFailDetail(res).slice(0, 80) : '');
+    show('Not synced' + (what ? ' (' + what + ')' : '') + ' — ' + why + '. Download CSV below still works.', RED);
+    toast('Not synced — see the message on this screen');
+    renderStatusBanners();
+    return { ok: false, reason: res.reason, code: session.code };
+  };
+  const paintCode = c => ['sync-code-val', 'session-code-display', 'export-code-display'].forEach(id => {
+    const el = document.getElementById(id); if(el) el.textContent = c;
+  });
 
-  try {
-    const payload = {
-      code:       session.code,
-      client:     session.client || '',
-      csv_data:   csv,
-      created_at: new Date().toISOString(),
-      lines:      Object.values(session.counts).flat().length
-    };
-
-    // Delete any existing row with this code, then insert fresh
-    await fetch(`${SUPABASE_URL}/rest/v1/ap_mobile_counts?code=eq.${encodeURIComponent(session.code)}`, {
-      method: 'DELETE',
-      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY }
-    });
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/ap_mobile_counts`, {
-      method: 'POST',
-      headers: {
-        'apikey': SUPABASE_KEY,
-        'Authorization': 'Bearer ' + SUPABASE_KEY,
-        'Content-Type': 'application/json',
-        'Prefer': 'return=minimal'
-      },
-      body: JSON.stringify(payload)
-    });
-
-    if(res.ok || res.status === 201 || res.status === 200) {
-      show('✓ Synced to cloud — enter code ' + session.code + ' on desktop');
-      toast('✓ Count synced to cloud', true);
-    } else {
-      const err = await res.text();
-      console.warn('Supabase push failed:', res.status, err);
-      show('Sync failed (' + res.status + '): ' + err.slice(0,80), 'var(--red)');
-      toast('Sync failed — see message above');
-    }
-  } catch(e) {
-    console.warn('Supabase push error:', e);
-    show('Cloud sync failed — use CSV download below', 'var(--red)');
-    toast('Sync failed — download CSV instead');
+  if(authIsSignedOut()) return failed({ reason: 'signedout' });
+  const slug = session.clientId;
+  if(!slug) {
+    show('Not synced — no venue is selected, so the count cannot be tagged with one. Download CSV below still works.', RED);
+    return { ok: false, reason: 'noslug', code: session.code };
   }
+  const lines = Object.values(session.counts).flat().length;
+  const W = { 'Content-Type': 'application/json', 'Prefer': 'return=representation' };
+  let code = session.code, body = csv, renewed = null;
+
+  for(let attempt = 0; attempt < 4; attempt++) {
+    const created_at = new Date().toISOString();
+    const ins = await sbRequest('ap_mobile_counts?select=code', {
+      method: 'POST', headers: W,
+      body: JSON.stringify({ code, client: session.client || '', client_slug: slug, csv_data: body, created_at, lines }),
+    }, { write: true });
+    let done = ins.ok;
+    if(!done) {
+      const dupe = ins.reason === 'http' && ins.status === 409 && /23505|duplicate key/i.test(writeFailDetail(ins));
+      if(!dupe) {
+        // A 409 that is NOT a duplicate code is the venue foreign key (B1): the venue is gone.
+        if(ins.reason === 'http' && ins.status === 409 && /23503|foreign key/i.test(writeFailDetail(ins))) {
+          show('Not synced — ' + (session.client || slug) + ' no longer exists on the server. The count is safe on this phone; Download CSV below still works.', RED);
+          return { ok: false, reason: 'novenue', code };
+        }
+        return failed(ins);
+      }
+      const upd = await sbRequest('ap_mobile_counts?code=eq.' + encodeURIComponent(code)
+        + '&client_slug=eq.' + encodeURIComponent(slug) + '&select=code', {
+        method: 'PATCH', headers: W,
+        body: JSON.stringify({ client: session.client || '', csv_data: body, created_at, lines }),
+      }, { write: true });
+      done = upd.ok;
+      if(!done && upd.reason !== 'norows') return failed(upd, 'updating ' + code);
+    }
+    if(done) {
+      paintCode(code);
+      show('✓ Synced to cloud — enter code ' + code + ' on desktop'
+        + (renewed ? ' (a NEW code: ' + renewed + ' already belonged to another count, which was not touched)' : ''));
+      toast('✓ Count synced to cloud · ' + code, true);
+      return { ok: true, reason: 'ok', code };
+    }
+    // The code belongs to another count. Never touch it.
+    if(!o.renewCode) {
+      show('Not synced — code ' + code + ' already belongs to another count, which was left untouched. '
+        + 'Use the code this phone shows instead, or Download CSV below.', RED);
+      return { ok: false, reason: 'code_taken', code };
+    }
+    renewed = renewed || code;
+    code = 'AP-' + Math.floor(1000 + Math.random() * 9000);
+    session.code = code;
+    saveToStorage();
+    body = countCSV(code);
+    console.warn('[AuditPro] r104 — code ' + renewed + ' belongs to another count; syncing under ' + code);
+  }
+  show('Not synced — no free session code was found after several tries. Download CSV below still works.', RED);
+  return { ok: false, reason: 'code_taken', code };
+}
+
+// r104 — the count CSV for a given code, for the one place that needs it rebuilt: a phone-made code
+// replaced because another count already held it. Byte-identical to the template acceptAndSync,
+// syncWithCode and downloadCSV each still build inline (the r104 harness compares them) — the CSV
+// format is unchanged.
+function countCSV(code) {
+  const areas = Object.keys(session.counts).filter(a=>session.counts[a].length>0);
+  let csv = `Client,${session.client}\nClientId,${session.clientId||''}\nSessionCode,${code}\n\nProduct,Category,Area,Quantity,Unit,Method\n`;
+  areas.forEach(a=>session.counts[a].forEach(r=>{
+    csv += `"${r.name}","${r.cat}","${a}",${r.qty},"${r.unit}","${r.method}"\n`;
+  }));
+  return csv;
 }
 
 // ─── REVIEW SCREEN ───────────────────────────────
@@ -4436,9 +5009,16 @@ if(localStorage.getItem('auditpro_mobile_v1') && !localStorage.getItem('auditpro
   localStorage.removeItem('auditpro_mobile_v1');
   localStorage.setItem('auditpro_migrated_v3', '1');
 }
+// r104 — signal lost / back. "online" is only a hint, so it retries exactly what is missing.
+window.addEventListener('online',  () => netReconnected());
+window.addEventListener('offline', () => netMarkOffline());
 // Load venues from Supabase as soon as app starts
+// r104 — through the sign-in check: authBoot loads the venue list once a login is in place, opens the
+// sign-in card when there is none, and calls a stored login it cannot renew without signal "offline".
 document.addEventListener('DOMContentLoaded', () => {
-  loadVenuesFromSupabase();
+  if(navigator.onLine === false) _netOffline = true;   // airplane mode: say "Offline" at once
+  renderStatusBanners();
+  authBoot();
   const newProdBtn = document.getElementById('new-product-fab-btn');
   if(newProdBtn) {
     const handler = (e) => {

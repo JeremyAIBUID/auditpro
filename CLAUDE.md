@@ -9,7 +9,7 @@ apps with Supabase persistence. No framework, no build step — pure vanilla JS.
 
 **Build history:** the full per-build write-ups (r79–r100 — rationale, live measurements, harness results, deliberately-deferred items) are in `docs/build-history.md`, which is NOT auto-loaded; read the relevant section before changing that area.
 
-**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1, B2 and B3a done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) is committed, NOT pushed until Jeremy approves. B3b (r104, the phone) is next.**
+**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1, B2 and B3a done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) was pushed and live 30 Nov, and "B3A Test" is deleted (verified live 30 Nov: nothing left behind). B3b = r104 (phone sign-in, venue-tagged counts, plus the desktop delete-label fix) is written and harness-tested 30 Nov, committed, NOT pushed until Jeremy approves and runs the phone live checks. Next after r104: B5.4's prerequisites (every phone on r104, then remove the desktop's `IS NULL` import fallback), B4.**
 
 ---
 
@@ -24,7 +24,7 @@ The **display name is "Jeremyaibuild"**. The rename in r69 was **display text ON
 | **GitHub Pages URL** | `/auditpro/` | https://jeremyaibuid.github.io/auditpro/ |
 | **Cloudflare proxy** | `auditpro-proxi` | https://auditpro-proxi.jeremyaibuid.workers.dev |
 | **Local folder** | `C:\Users\Sculp\Documents\auditpro` | |
-| **localStorage keys** | mobile: `auditpro_mobile_v1`, `auditpro_migrated_v3`, `ap_version` · desktop (r102): `sb-hjtguzieguogfjbwikwt-auth-token` | the desktop key is supabase-js's stored login, the desktop's **only** localStorage use. Clearing it signs the browser out; nothing else depends on it |
+| **localStorage keys** | mobile: `auditpro_mobile_v1`, `auditpro_migrated_v3`, `ap_version`, and since r104 `sb-hjtguzieguogfjbwikwt-auth-token` · desktop (r102): `sb-hjtguzieguogfjbwikwt-auth-token` | the `sb-…` key is supabase-js's stored login, the desktop's **only** localStorage use. Desktop and phone share ONE origin (`jeremyaibuid.github.io`), so in the same browser they share that login: signing out of one signs out the other. An iOS home-screen app has storage of its own, separate from Safari. Clearing the key signs that browser out; the phone's counts (`auditpro_mobile_v1_<slug>`) do not depend on it |
 | **SW cache name** | `auditpro-v11` | in `sw.js` (see Repo Files — sw.js is not actually registered) |
 | **Console prefix** | `[AuditPro]` | ~26 sites in index.html, 6 in mobile.html |
 | **Supabase tables** | `ap_*` | `ap_clients`, `ap_master_products`, … |
@@ -68,8 +68,8 @@ the two stamps are usually different and that is correct — not a bug to "fix".
 
 | File | `APP_VERSION` | Location |
 |------|---------------|----------|
-| `index.html` | `2026-06-10-r103` | `index.html:18956` |
-| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r101` | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r101 touched both; **r102 and r103 are desktop-only**, so the phone stays on r101 until B3b / r104) |
+| `index.html` | `2026-06-10-r104` | `index.html:18956` |
+| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r104` | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r102 and r103 were desktop-only; **r104 touched both**: the phone's sign-in, and the desktop's one-line delete-label fix) |
 
 - **Bump `APP_VERSION` on EVERY build** — it is the only way to confirm a deploy landed.
   Desktop logs it on load (`[AuditPro] build …`); mobile compares it against
@@ -113,7 +113,8 @@ for f in ['index.html','mobile.html','mobile2.html']:
     s=re.findall(r'<script[^>]*>(.*?)</script>',c,re.DOTALL)
     print(f, [(i, x.count('{')-x.count('}')) for i,x in enumerate(s)])
 "
-# index.html has 5 <script> blocks since r102 (4 external, incl. supabase-js, + 1 inline), mobile has 2 — every diff must be 0.
+# index.html has 5 <script> blocks since r102 (4 external, incl. supabase-js, + 1 inline); mobile has 3 since r104
+# (the version check, supabase-js, the app) — every diff must be 0.
 ```
 
 ### ⚠️ BRACE BALANCE ALONE IS NOT SUFFICIENT — `node --check` IS MANDATORY
@@ -254,13 +255,15 @@ anon role, so RLS is unchanged — but deliberately NOT reproduced in this file,
 - **Desktop (r102): the key goes in `apikey` ONLY; the bearer is the signed-in user's token** — see
   "Sign-in (r102 / B3a)" below. The publishable key is never a bearer on desktop, not even on
   supabase-js's own token requests (`authFetch` strips it).
-- **Mobile (still r101): sends the key as BOTH `apikey` and `Authorization: Bearer`.** Supabase
-  accepts a publishable key in `Authorization` only when it equals `apikey` exactly (measured r101:
-  a wrong one is `401 Invalid API key`). Changes in B3b (r104).
+- **Mobile (r104): the same rule as desktop.** The key goes in `apikey` only; the bearer is the
+  signed-in login's token (`sbHeaders`), or no request is sent. See "Sign-in on the phone (r104 / B3b)".
+  Until r104 the phone sent the key as BOTH `apikey` and `Bearer`. Supabase accepts that only when
+  the two are equal (measured r101: a wrong one is `401 Invalid API key`), so a phone still on r101
+  keeps working until B5 locks the tables.
 - **Never give a function its own copy of the URL or key.** `importByCode` had one until r101, and
   it would have failed on the day the anon key was switched off.
 - `importByCode` checks the answer since r102 (a refused lookup says so). Mobile
-  `loadProductsFromSupabase` still fails silently — known, not yet fixed.
+  `loadProductsFromSupabase` reports every failure since r104 (it was silent four ways).
 
 **RLS note:** no service-role or secret key is in any app file since r100 (the Worker holds
 `SUPABASE_SECRET_KEY`). RLS blocks SQL-Editor updates, so a direct write needs a key from the
@@ -332,9 +335,10 @@ All test periods/counts were **wiped on 2026-07-24** (client JSON + `ap_audit_se
   model id when deprecated.
 
 ### Mobile (`mobile.html` = `mobile2.html`)
-- Separate single-file PWA, 2 `<script>` blocks
-- State: `let session = { code, client, clientId, counts: {} }`, persisted to
-  `localStorage['auditpro_mobile_v1']`
+- Separate single-file PWA, 3 `<script>` blocks since r104 (the version check, supabase-js for sign-in, the app)
+- **Signs in once per device (r104)** — see "Sign-in on the phone (r104 / B3b)". Counting never needs a login or signal.
+- State: `let session = { code, client, clientId, counts: {} }`, persisted per venue to
+  `localStorage['auditpro_mobile_v1_<clientId>']` (`venueStorageKey`; `clientId` is the server slug)
 - Counts are keyed by **area**; every capture pushes its **own line**
   (`{ name, cat, qty, unit, method }`) so each can be re-checked or removed individually.
   Desktop sums per product at import.
@@ -346,7 +350,12 @@ All test periods/counts were **wiped on 2026-07-24** (client JSON + `ap_audit_se
 ### Mobile → Desktop handoff
 Mobile `acceptAndSync()` builds a CSV and pushes it to `ap_mobile_counts` under a session code
 (`AP-####`); desktop `importByCode()` fetches it (r102: only this venue's or untagged counts) and
-stages the rows.
+stages the rows. **Since r104 every count carries `client_slug`** (the server slug). The write is a
+plain INSERT. If the code is taken, it becomes a PATCH filtered on code **and** this venue's slug. If
+that changes no row, the code belongs to another count: a phone-made code is replaced by a new one,
+and a code typed from the desktop is refused. Nothing is ever deleted (r101 deleted any venue's
+count holding the code, then posted). Desktop Reject only clears the staged rows; the server row
+stays.
 
 ```
 Client,<venue>
@@ -601,7 +610,9 @@ exactly like an empty account.
   ONE write-failure surface. Only `unreachable` flips `_dbDown` — an `http` failure means the
   server is alive. `refuseWriteBackendDown(what)` (TRUE = refused) guards 8 write entry points;
   reads stay usable. `_dbDown` is **never** inferred from `clients.length === 0`.
-- **Mobile `loadProductsFromSupabase` is still silent on failure** (reported r98, not fixed).
+- **Mobile `loadProductsFromSupabase` reports every failure since r104.** Each outcome is a state in
+  `_venueLoad`, shown persistently by `renderStatusBanners`. "Connected" is said only after the
+  products are in.
 - **Backup** (Finalise audit → `⬇ Download backup`, and automatically after every rollover): the
   four tables `dbLoadAll` reads **plus `ap_profiles` and `ap_memberships` (r102, schema 2)**, read
   FRESH through `DB.getResult` — only `'ok'` accepted, an empty table is clean, any failing table
@@ -636,7 +647,7 @@ The desktop signs in with a Supabase Auth login (email + password; public sign-u
 password reset in-app — a recovery EMAIL would not work either, because r102 ignores sign-in links in
 the URL (`detectSessionInUrl: false`), so a new password is set directly in Supabase, by the owner,
 from the SQL Editor or the Auth admin API) and sends **that login's access token** on every request. Nothing depends on it yet: every table keeps its allow-all policy
-until B5, and the Worker only logs until B4. The phone is unchanged until B3b (r104).
+until B5, and the Worker only logs until B4. The phone got the same in B3b (r104): see the next section.
 **Live since 30 Nov 2026**, and all 8 of Jeremy's live checks passed. They are listed in
 `docs/auth-design.md` §4; check 5 confirmed the Worker logs `auth=ok` for a real login token.
 - **supabase-js 2.118.0 for AUTH ONLY**, from jsDelivr with an SRI hash (bytes checked against the
@@ -674,7 +685,9 @@ until B5, and the Worker only logs until B4. The phone is unchanged until B3b (r
     configured. It then checks the owner **before** the box opens.
   - `openDeleteVenueModal` asks for the venue's name, typed exactly: spaces at either end are
     ignored, capitals count (`venueDeleteNameMatches`). The click re-checks the text; the disabled
-    button is not the guard.
+    button is not the guard. **r104:** the name sits inside a `<label>`, and the global
+    `label{text-transform:uppercase}` rule showed it in CAPITALS, so typing what was shown never
+    matched. The name now carries `text-transform:none`, and shows in its real case.
   - `confirmDeleteVenue` re-checks the signed-out and database-down refusals, then sends ONE
     `DB.deleteResult('ap_clients', ?slug=eq.<slug>)` (return=representation; zero rows = `'norows'` =
     failure). The venue leaves the screen only after its row came back deleted. If it was the active
@@ -690,10 +703,58 @@ until B5, and the Worker only logs until B4. The phone is unchanged until B3b (r
   site info to a new venue yet.
 - **`importByCode`** filters `code` AND `(client_slug = active venue OR client_slug IS NULL)`, newest
   first, one row, and checks the answer (`importByCodeFailText`). **The `IS NULL` half is a FALLBACK
-  for the r101 phone, which does not tag its counts — remove it in B3b.**
+  for the r101 phone, which does not tag its counts.** r104 tags every count, but the fallback STAYS
+  until **every phone is on r104**: removing it is a B5.4 prerequisite (`docs/auth-design.md` §4).
+  The code comment above it still says "REMOVE … in B3b (r103)"; r104 deliberately left the desktop
+  untouched beyond the label, so fix that comment in the build that removes the fallback.
 - **One `clientSlug()`** (`'c_' + id`, else `'c_' + name…`). A second definition (no `c_`) sat at
   the upload helpers and never ran; deleted in r102. Proven: it reproduces every live slug, the
   deleted one reproduces none.
+
+## Sign-in on the phone (r104 / B3b)
+The phone mirrors r102: the same supabase-js 2.118.0 (same `src` and SRI as `index.html`), **auth
+only**, with every data request hand-written through ONE door. Written and harness-tested 30 Nov 2026;
+**committed, not pushed**.
+- **Sign in once per device.** The session is supabase-js's default localStorage entry (the same
+  `sb-<ref>-auth-token` key as the desktop: same origin, so one browser shares one login). It survives
+  closing the app and refreshes itself. **An iOS home-screen app keeps its own storage, separate
+  from Safari**, so it needs its own first sign-in, done inside the home-screen app. No sign-up, no
+  password reset.
+- **Counting never touches auth or the network.** No function in the scan / search / weigh /
+  `addItem` / storage path checks a session or sends a request. The harness proves zero requests and
+  zero `getSession` calls while counting, both offline and signed out. The 76 counting-path
+  functions are byte-identical to r101.
+- **The door:** `sbFetch` is the only data `fetch` (`authFetch` is the other one, for supabase-js),
+  and `sbRequest` is its only caller (8 call sites, census-proven).
+  - `sbHeaders` sets `apikey` = the key and `Bearer` = the user's token, or `null`: no token means no
+    request.
+  - A 401 gets one shared refresh (`authRefreshOnce`) and one retry. A refused refresh means signed out.
+  - Supabase Auth unreachable is **offline, never signed out**. Data requests time out at 20 s.
+  - `sbRequest` → `{ ok, rows, reason: ok|http|unreachable|signedout|norows, status, renew }`. A write
+    asks for its rows back, and zero rows is a failure.
+- **Offline renewal (measured in the 2.118.0 bundle):** an expired token with no signal makes
+  supabase-js retry for ~25 s (8 attempts) before giving up. It then caches that failure for 60 s per
+  refresh token (`lastRefreshFailure`): a retry inside that window sends nothing.
+  - `authBoot` treats this as offline (not signed out) and retries itself every 61 s.
+  - A refused sync says the sign-in may still be renewing: "try again in a minute".
+- **Persistent states** (`renderStatusBanners`, five hosts: connect, areas, count, review, sync):
+  - signed out: "Counts are safe on this phone; sign in to sync." Sync is refused; Download CSV still
+    works.
+  - offline.
+  - "Signed in but no venues assigned".
+  - venue list failed.
+  - a venue that did NOT load, or is not visible to this login, with Retry.
+  - master densities missing (amber).
+  - "Checking your sign-in…" while deciding.
+- **Sign out** = `signOut({scope:'local'})` + remove the stored login. It does **not** reload and does
+  not touch the count. A different login signing in reloads (the count is saved first).
+- **Every slug comes from the server.** `loadVenuesFromSupabase` reads `slug,name,color` only.
+  `connectByCode`, `switchMobileVenue` and `switchToCustomVenue` (all name-derived) are gone. So are
+  the three loaders' `'c_' + name` fallbacks.
+- **Known, deliberately not done:**
+  - A cold start with no signal still cannot load the page: no service worker is registered.
+  - The phone still has no master-catalogue writer.
+  - `removeItem` still does not `saveToStorage` (pre-existing).
 
 ## Density Architecture
 **`ap_master_products` is the single source of truth for product density.** Venue rows
@@ -1007,10 +1068,17 @@ clearSearchArm() / clearScanArm()
 startBarcodeLink() / beginBarcodeLink(kind) / linkBarcodeToProduct(idx)
   / paintLinkBanner() / clearLinkMode() / cancelBarcodeLink()   // r75 link-barcode flow
 numpadPress(method, key)        // Numpad (replaces the default 1 on first press)
-saveMobileProduct() / pushProductToSupabase(prod)   // MINIMAL patch — see write discipline
-loadProductsFromSupabase()      // Products + master density merge
-acceptAndSync() / pushCountToSupabase(csv)
+saveMobileProduct() / pushProductToSupabase(prod, intent)   // MINIMAL patch — see write discipline; r104: PATCH must return its row
+loadVenuesFromSupabase()        // r104: the SERVER venue list (slug, name, colour) → window._venueList
+loadProductsFromSupabase()      // THIS venue's products + master density merge; r104: every outcome a state (_venueLoad)
+switchMobileVenueAt(idx)        // r104: the switcher, by list index — the slug is the server's
+acceptAndSync() / pushCountToSupabase(csv, { renewCode }) / countCSV(code)   // r104: tagged, never deletes
 saveToStorage() / resetForNextAudit() / updateCountUI() / editCountItem(idx)
+// Sign-in, the door, the states (r104 / B3b)
+authBoot() / authInitClient() / authFetch() / authSignedIn(s) / enterSignedOut(reason) / authSignOut()
+sbAccessToken() / sbHeaders(extra) / sbFetch(url, init) / sbRequest(path, init, { write }) / authRefreshOnce(stale)
+showSignInScreen(note) / authSubmitSignIn(ev) / renderAuthStatus() / renderStatusBanners() / statusBannerItems(host)
+netMarkOffline() / netMarkOnline() / netReconnected() / syncReasonText(res)
 ```
 
 ---
@@ -1096,7 +1164,8 @@ const APP_VERSION             // :18956
 ---
 
 ## Saturday Audit Workflow
-1. Mobile → connect to the venue → count all stock → **Accept & sync** (note the code)
+1. Mobile → sign in (r104; once per device, remembered) → connect to the venue → count all stock (no
+   signal needed) → **Accept & sync** with signal (note the code)
 2. Desktop → sign in (r102; the login is remembered) → **Import by code** → rows stage into the open period
 3. Invoices arrive → upload PDFs → review & match → import
 4. End of week → upload the POS sales CSV
