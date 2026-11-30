@@ -9,7 +9,7 @@ apps with Supabase persistence. No framework, no build step — pure vanilla JS.
 
 **Build history:** the full per-build write-ups (r79–r100 — rationale, live measurements, harness results, deliberately-deferred items) are in `docs/build-history.md`, which is NOT auto-loaded; read the relevant section before changing that area.
 
-**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1 and B2 done as of 25 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov). B3a (r102, desktop sign-in) is written and harness-tested (25 Nov), committed but NOT pushed until Jeremy approves; B3b (r103, the phone) is next.**
+**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1, B2 and B3a done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) is committed, NOT pushed until Jeremy approves. B3b (r104, the phone) is next.**
 
 ---
 
@@ -68,8 +68,8 @@ the two stamps are usually different and that is correct — not a bug to "fix".
 
 | File | `APP_VERSION` | Location |
 |------|---------------|----------|
-| `index.html` | `2026-06-10-r102` | `index.html:18830` |
-| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r101` | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r101 touched both; **r102 is desktop-only**, so the phone stays on r101 until B3b / r103) |
+| `index.html` | `2026-06-10-r103` | `index.html:18956` |
+| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r101` | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r101 touched both; **r102 and r103 are desktop-only**, so the phone stays on r101 until B3b / r104) |
 
 - **Bump `APP_VERSION` on EVERY build** — it is the only way to confirm a deploy landed.
   Desktop logs it on load (`[AuditPro] build …`); mobile compares it against
@@ -224,8 +224,9 @@ Each exists because skipping it once shipped a defect or a false claim.
 4. **The Worker has no caller auth.** Anyone with its URL (in the page source) can spend the
    Anthropic credits and write ≤10 MB PDFs into `Invoices/<slug>/` — **including overwriting an
    invoice's PDF**, which its existing link then serves. `ALLOWED_SLUGS` narrows the folder only.
-   **B2 (live since 25 Nov 2026) does not change this:** it only LOGS who called. r102 (B3a) sends
-   the desktop user's token on every Worker call; refusing is B4, which must answer an expired
+   **B2 (live since 25 Nov 2026) does not change this:** it only LOGS who called. r102 (B3a, live
+   since 30 Nov 2026; the log shows `auth=ok` for it) sends the desktop user's token on every Worker
+   call (the phone never calls the Worker). Refusing is B4, which must answer an expired
    token with `401` + `{"error":"token_expired"}` — the only 401 r102 refreshes and retries
    (`docs/auth-design.md` §7).
 5. ~~Delete the `Invoices` bucket's two "allow public access" policies~~ — **done** (reported by
@@ -255,7 +256,7 @@ anon role, so RLS is unchanged — but deliberately NOT reproduced in this file,
   supabase-js's own token requests (`authFetch` strips it).
 - **Mobile (still r101): sends the key as BOTH `apikey` and `Authorization: Bearer`.** Supabase
   accepts a publishable key in `Authorization` only when it equals `apikey` exactly (measured r101:
-  a wrong one is `401 Invalid API key`). Changes in B3b (r103).
+  a wrong one is `401 Invalid API key`). Changes in B3b (r104).
 - **Never give a function its own copy of the URL or key.** `importByCode` had one until r101, and
   it would have failed on the day the anon key was switched off.
 - `importByCode` checks the answer since r102 (a refused lookup says so). Mobile
@@ -635,7 +636,9 @@ The desktop signs in with a Supabase Auth login (email + password; public sign-u
 password reset in-app — a recovery EMAIL would not work either, because r102 ignores sign-in links in
 the URL (`detectSessionInUrl: false`), so a new password is set directly in Supabase, by the owner,
 from the SQL Editor or the Auth admin API) and sends **that login's access token** on every request. Nothing depends on it yet: every table keeps its allow-all policy
-until B5, and the Worker only logs until B4. The phone is unchanged until B3b (r103).
+until B5, and the Worker only logs until B4. The phone is unchanged until B3b (r104).
+**Live since 30 Nov 2026**, and all 8 of Jeremy's live checks passed. They are listed in
+`docs/auth-design.md` §4; check 5 confirmed the Worker logs `auth=ok` for a real login token.
 - **supabase-js 2.118.0 for AUTH ONLY**, from jsDelivr with an SRI hash (bytes checked against the
   npm tarball). Data stays hand-written fetch. Session: supabase-js default (localStorage
   `sb-<ref>-auth-token`), survives reload, refreshes itself. `_sb` is the client; never use it for data.
@@ -659,12 +662,32 @@ until B5, and the Worker only logs until B4. The phone is unchanged until B3b (r
 - **The same login signing back in carries on** (memory kept; a refused edit lands with the next
   save of that venue). **A different login mid-session reloads the page.** **Sign out** =
   `signOut({scope:'local'})` (this browser only) + remove the stored login + reload.
-- **Owner-only actions** (`addClient`, the backup) use `authCheckOwner()`: the user's own
-  `ap_profiles` row via their own token; only exactly one row with `is_owner === true` is yes.
+- **Owner-only actions** (`addClient`, the backup, and since r103 `deleteClient`) use `authCheckOwner()`:
+  the user's own `ap_profiles` row via their own token; only exactly one row with `is_owner === true` is yes.
 - **`addClient` is an INSERT** (`DB.insertResult`), owner-only, then READ BACK by slug before it
   goes on screen. It used to PATCH a slug no row had (since May — the venue vanished on reload).
-  The `_origAddClient` wrapper is gone. `deleteClient` deletes on the server FIRST and drops the
-  venue from screen only when its row came back deleted.
+  The `_origAddClient` wrapper is gone.
+- **Delete venue (r103):** a labelled **Delete…** button on each Overview card and a **Delete venue**
+  card at the bottom of Client info (`deleteActiveVenue`). Until r103 the only control was a bare `×`
+  at 40% opacity, which nobody could find.
+  - `deleteClient(id)` refuses while signed out, while the database is down, or while it is not
+    configured. It then checks the owner **before** the box opens.
+  - `openDeleteVenueModal` asks for the venue's name, typed exactly: spaces at either end are
+    ignored, capitals count (`venueDeleteNameMatches`). The click re-checks the text; the disabled
+    button is not the guard.
+  - `confirmDeleteVenue` re-checks the signed-out and database-down refusals, then sends ONE
+    `DB.deleteResult('ap_clients', ?slug=eq.<slug>)` (return=representation; zero rows = `'norows'` =
+    failure). The venue leaves the screen only after its row came back deleted. If it was the active
+    venue, the app goes to All clients.
+  - **It deletes the `ap_clients` row ONLY.** `ap_memberships` rows cascade. **Left behind:** the
+    `ap_audit_sessions` rows (no foreign key; `dbLoadAll` never attaches them to anything, but
+    backups carry them); the `ap_mobile_counts` rows (`client_slug` cleared to NULL, so the r102
+    `IS NULL` import fallback lets any venue import them by code until B3b); and the Storage PDFs
+    under `Invoices/<slug>/`. Details: `docs/auth-design.md` §6 note 7.
+- **Client info for a venue with no `info`** (every venue `addClient` makes) now says so. Until r103,
+  `renderClientInfo` returned without clearing, so the page kept the PREVIOUS venue's contacts and
+  site codes. `toggleClientInfoEdit` still does nothing for such a venue; there is no way to add
+  site info to a new venue yet.
 - **`importByCode`** filters `code` AND `(client_slug = active venue OR client_slug IS NULL)`, newest
   first, one row, and checks the answer (`importByCodeFailText`). **The `IS NULL` half is a FALLBACK
   for the r101 phone, which does not tag its counts — remove it in B3b.**
@@ -910,6 +933,7 @@ full annotated list (as at r99) is in `docs/build-history.md`.
 ```javascript
 // Navigation / persistence
 navigate(page) / renderPage(page) / selectClientOnly(id) / selectClient(id)
+addClient() / deleteClient(id) / deleteActiveVenue() / openDeleteVenueModal(c) / confirmDeleteVenue(id, typed)   // owner-only (r102 / r103)
 dbLoadAll()      // master + clients + sessions + batches; density merge; seq backfill
 dbSaveProducts(c) / dbSaveClient(c) / dbSaveSession(c, sess)   // all report failures (r98)
 uploadInvoicePDF(file, ref, slug) / invoiceStorageRef(ref) / retryInvoiceUploads()   // r100 — via the Worker
@@ -993,30 +1017,30 @@ saveToStorage() / resetForNextAudit() / updateCountUI() / editCountItem(idx)
 
 ## Constants in the Desktop App
 ```javascript
-// Line refs re-grepped at r102. They drift on EVERY build — re-grep, never trust the number.
-const PROD_SUBCATS            // index.html:5900 — { Spirits:[…], Beer:[…], … }
-const CAT_ORDER_PROD          // :6374 — ['Spirits','Beer','Wine','RTD','Soft drinks','Food','Cocktails','Other']
-const CAT_COLORS_PROD         // :6375 — { Spirits:{bg,text,icon}, … }
-const SUBCAT_ORDER            // :6385
-const SUBCAT_ICONS            // :6390 — { Gin:'🌿', Vodka:'🫧', … }
-const SUBCAT_BREAKDOWN_CATS   // :7558 — new Set(['Spirits'])
-const DENSITY                 // :7582 — { spirits:0.9467, wine:0.9805, beer:1.014, liqueur:1.06 }
-const REPORT_CAT_THRESHOLDS   // :3907
-const VAR_PCT_MIN_EXPECTED    // :8773 — 1 unit; below this no variance % is quoted (r81)
-const AGG_PCT_MIN_EXPECTED_VAL // :4029 — r93: $1 of expected holding required to quote an AGGREGATE %
-const AGG_PCT_MAX_ABS         // :4030 — r93: 100%; a variance may not exceed the holding it measures
-const PACK_UNKNOWN_TITLE      // :8920 — the ONE unexpanded-case wording (r87)
-const ADJUSTMENT_REASONS      // :14530 — transfer_in/out, wastage, breakage, staff, promo, sample, other (r82)
-const INV_CONFIDENT_KINDS     // :12623 — r88: ['code','barcode','exact']: green + collapsed
-const BULK_PRICE_SOURCE       // :6623 — 'bulk price edit' (r96 costHistory provenance)
-const BP_BLANK_MEANS_TEXT     // :6628 — the ONE 'a blank box is not $0.00' wording (r96)
-const BACKUP_SCHEMA_VERSION   // :18434 — export schema: 1 (r99) → 2 (r102: + ap_profiles, ap_memberships)
-const BACKUP_TABLES           // :18450 — the four tables dbLoadAll reads + the two auth tables (r102); per-table `order`
-const BACKUP_NOT_INCLUDED     // :18462 — stated exclusions: Storage PDFs, ap_mobile_counts, keys, Supabase Auth itself
-const INVOICE_UPLOAD_URL      // :13422 — r100: the Worker's /invoice-pdf route
-const INVOICE_UPLOAD_MAX_BYTES // :13425 — r100: 10 MB; MUST equal MAX_PDF_BYTES in the Worker
-const WORKER_URL              // :17418 — r102: the Worker root (the 4 AI call sites)
-const APP_VERSION             // :18830
+// Line refs re-grepped at r103. They drift on EVERY build — re-grep, never trust the number.
+const PROD_SUBCATS            // index.html:6026 — { Spirits:[…], Beer:[…], … }
+const CAT_ORDER_PROD          // :6500 — ['Spirits','Beer','Wine','RTD','Soft drinks','Food','Cocktails','Other']
+const CAT_COLORS_PROD         // :6501 — { Spirits:{bg,text,icon}, … }
+const SUBCAT_ORDER            // :6511
+const SUBCAT_ICONS            // :6516 — { Gin:'🌿', Vodka:'🫧', … }
+const SUBCAT_BREAKDOWN_CATS   // :7684 — new Set(['Spirits'])
+const DENSITY                 // :7708 — { spirits:0.9467, wine:0.9805, beer:1.014, liqueur:1.06 }
+const REPORT_CAT_THRESHOLDS   // :4019
+const VAR_PCT_MIN_EXPECTED    // :8899 — 1 unit; below this no variance % is quoted (r81)
+const AGG_PCT_MIN_EXPECTED_VAL // :4141 — r93: $1 of expected holding required to quote an AGGREGATE %
+const AGG_PCT_MAX_ABS         // :4142 — r93: 100%; a variance may not exceed the holding it measures
+const PACK_UNKNOWN_TITLE      // :9046 — the ONE unexpanded-case wording (r87)
+const ADJUSTMENT_REASONS      // :14656 — transfer_in/out, wastage, breakage, staff, promo, sample, other (r82)
+const INV_CONFIDENT_KINDS     // :12749 — r88: ['code','barcode','exact']: green + collapsed
+const BULK_PRICE_SOURCE       // :6749 — 'bulk price edit' (r96 costHistory provenance)
+const BP_BLANK_MEANS_TEXT     // :6754 — the ONE 'a blank box is not $0.00' wording (r96)
+const BACKUP_SCHEMA_VERSION   // :18560 — export schema: 1 (r99) → 2 (r102: + ap_profiles, ap_memberships)
+const BACKUP_TABLES           // :18576 — the four tables dbLoadAll reads + the two auth tables (r102); per-table `order`
+const BACKUP_NOT_INCLUDED     // :18588 — stated exclusions: Storage PDFs, ap_mobile_counts, keys, Supabase Auth itself
+const INVOICE_UPLOAD_URL      // :13548 — r100: the Worker's /invoice-pdf route
+const INVOICE_UPLOAD_MAX_BYTES // :13551 — r100: 10 MB; MUST equal MAX_PDF_BYTES in the Worker
+const WORKER_URL              // :17544 — r102: the Worker root (the 4 AI call sites)
+const APP_VERSION             // :18956
 ```
 
 ---

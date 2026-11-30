@@ -83,14 +83,34 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B0** | Pre-flight. **Done 24 Nov 2026** (the baseline capture, `sql/baseline-2026-11-24.json`). |
 | **B1** | Foundation SQL: `sql/b1-foundation.sql`, `b1-verify.sql`, `b1-rollback.sql`. Purely additive. **Done 24 Nov 2026** (see below). |
 | **B2** | Worker **log-only** mode. It verifies logins and refuses nothing (§7). **Done: deployed live 25 Nov 2026** (`271c1d6`, see below). |
-| **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Written and harness-tested 25 Nov 2026; committed, not yet pushed or deployed.** |
-| **B3b** | App **r103**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. Then the desktop's `client_slug IS NULL` import fallback comes out. |
+| **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
+| **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. Then the desktop's `client_slug IS NULL` import fallback comes out. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) |
 | **B4** | Worker **enforce**. |
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. |
 | **B6** | Close-out. |
 
-**Status as of 25 Nov 2026: B0, B1 and B2 are done. B3a (r102, desktop sign-in) is written and
-harness-tested, awaiting Jeremy's approval to push. B3b (r103, the phone) is next.**
+**Status as of 30 Nov 2026: B0, B1, B2 and B3a are done. B3a (r102, desktop sign-in) went live on
+30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
+not a B step) is committed, not pushed. B3b (r104, the phone) is next.**
+
+B3a was approved on 25 Nov 2026, but the push did not happen then. The live site stayed on r101
+until it was pushed on 30 Nov 2026 (`b54fe1c..67974f3`). GitHub Pages served `2026-06-10-r102` about
+a minute later. The same day Jeremy ran the live checks, in order:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Sign in | pass |
+| 2 | Reload: still signed in | pass |
+| 3 | Supabase requests carry `authorization: Bearer eyJ…` | pass |
+| 4 | A Par edit saves and survives a reload | pass |
+| 5 | The Worker log for an AI call shows `[auth] mode=report route=anthropic auth=ok sub=<Jeremy's user id>` | pass |
+| 6 | An r101 phone count syncs and imports by code | pass |
+| 7 | Sign out shows the sign-in card and the red banner | pass |
+| 8 | Add venue "B3A Test": created, and survives a reload | pass |
+
+Check 8 also found that the desktop had no delete control anyone could see: a bare "×" at 40%
+opacity on the Overview card. r103 replaces it (owner only, the venue's name typed to confirm). It
+also records what a venue delete leaves behind (§6 note 7).
 
 B3 was split in two on 25 Nov 2026: the desktop first (B3a), the phone after (B3b). Until B3b, the
 r101 phone keeps sending the publishable key as its bearer, which the allow-all policies still
@@ -149,7 +169,7 @@ baseline and ran r101's real request shapes against them.
    `console.warn`s on that failure, so an auditor's density correction would silently never reach
    master. The fix needs an app change, or a deliberate acceptance.
 4. **Under §3, `anon` gets nothing.** Every r101 request fails once its table is locked, so B3
-   sign-in, and every device actually running it (desktop r102 = B3a, phone r103 = B3b), must come
+   sign-in, and every device actually running it (desktop r102 = B3a, phone r104 = B3b), must come
    before each B5 step.
 5. **Read in the code, not run:** r101's `addClient` saves a new venue through `dbSaveClient`,
    which is `PATCH ap_clients?slug=eq.<new slug>`. That matches zero rows and returns 204, and the
@@ -164,6 +184,19 @@ baseline and ran r101's real request shapes against them.
    - Moving a count to another venue is refused.
    - `importByCode` with another venue's code returns no rows. Per-venue RLS therefore also
      closes the cross-venue import risk that keeps `UNIQUE (code)` in place today (§5).
+7. **What a venue delete leaves behind** (read from the schema 30 Nov 2026, for r103). The desktop
+   deletes only the venue's `ap_clients` row. r103 makes that owner-only in the app, matching §3's
+   `DELETE: is_owner()`; B5 is still what enforces it on the server.
+   - `ap_memberships`: removed with it (`ON DELETE CASCADE`).
+   - `ap_audit_sessions`: **kept**. The table has no foreign key, so its rows still name the deleted
+     slug. `dbLoadAll` attaches a period only to a venue with that slug, so they never show again,
+     but every backup still includes them. (§3: deleting them is the owner's alone.)
+   - `ap_mobile_counts`: **kept**, with `client_slug` cleared to NULL (`ON DELETE SET NULL`). An
+     untagged count can be imported into **any** venue by its code while r102's `IS NULL` fallback
+     exists. That is one more reason B3b removes it.
+   - Storage: the PDFs under `Invoices/<slug>/` are **kept**.
+   - "B3A Test" (`c_1796002583035`), measured live 30 Nov 2026: 0 period rows, 0 phone counts,
+     0 products, 0 invoices. Deleting it leaves nothing behind.
 
 ## 7. The Worker's login check (B2 reports it, B4 will enforce it)
 
@@ -231,6 +264,9 @@ Each request gets exactly one result:
 - It holds **one** key: EC, P-256, ES256, `use: sig`.
 - Whether real login tokens are signed with that key shows only once r102 sends one. A legacy
   HS256 token would log `invalid reason=alg`.
+- **Answered 30 Nov 2026:** yes. r102's first live AI call logged
+  `[auth] mode=report route=anthropic auth=ok sub=<Jeremy's user id>`, so real login tokens are
+  ES256, signed with the project key, and pass every rule above.
 
 ### Deployed, 25 Nov 2026
 

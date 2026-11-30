@@ -147,6 +147,10 @@
   .dot-red{background:var(--red);}
   .overview-card{background:var(--bg2);border:1px solid var(--border);border-radius:var(--card-r);cursor:pointer;transition:border-color 0.15s,transform 0.15s;}
   .overview-card:hover{border-color:var(--border2);transform:translateY(-1px);}
+  /* r103 — the venue card's delete control. It was a bare "×" at 40% opacity in the dimmest grey,
+     which nobody could find. Now a labelled button that turns red on hover. */
+  .ov-del-btn{padding:4px 10px;background:transparent;border:1px solid var(--border2);border-radius:6px;font-family:var(--font-ui);font-size:11px;font-weight:600;color:var(--text2);cursor:pointer;}
+  .ov-del-btn:hover,.ov-del-btn:focus-visible{color:var(--red);border-color:rgba(240,80,80,0.45);background:rgba(240,80,80,0.08);}
   .tab{padding:7px 16px;border-radius:7px;font-size:13px;font-weight:500;cursor:pointer;color:var(--text3);border:none;background:none;font-family:var(--font-ui);transition:all 0.15s;}
   .tab.active{background:var(--bg2);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,0.3);}
   .batch-card{background:var(--bg2);border:1px solid var(--border);border-radius:var(--card-r);overflow:hidden;transition:border-color 0.15s;}
@@ -1756,6 +1760,18 @@
             readonly></textarea>
         </div>
       </div>
+
+      <!-- r103 — a clear, labelled place to delete the venue on screen (the Overview card has one too) -->
+      <div class="card" style="margin-top:16px;border-color:rgba(240,80,80,0.25);" id="ci-danger-card">
+        <div class="card-header">
+          <span class="card-title" style="color:var(--red);">Delete venue</span>
+          <span style="font-size:11px;color:var(--text3);">Owner only · cannot be undone</span>
+        </div>
+        <div class="card-body" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
+          <p style="font-size:13px;color:var(--text2);line-height:1.6;margin:0;flex:1;min-width:220px;">Permanently deletes <strong id="ci-del-name" style="color:var(--text);">this venue</strong> with its products, invoices, sales and client info. You type the venue's name to confirm.</p>
+          <button class="btn btn-danger" id="ci-del-btn" onclick="deleteActiveVenue()">Delete venue…</button>
+        </div>
+      </div>
     </div>
 
   </div>
@@ -2714,50 +2730,146 @@ function selectClient(id) {
   navigate('dashboard');
 }
 
-function deleteClient(id) {
+// ── r103 — DELETE VENUE ───────────────────────────────────────────────────────────────────────────
+// Until r103 the only delete control was a bare "×" in the corner of the Overview card, at 40% opacity
+// in the dimmest grey, and one click on a plain confirm deleted the venue. It is now:
+//   1. refused while signed out or while the database is unreachable (refuseWriteBackendDown), and
+//      refused when the database is not configured: r102 skipped the server then and still removed
+//      the venue from the screen;
+//   2. OWNER-ONLY (authCheckOwner; auth-design.md §3: DELETE on ap_clients is the owner's alone),
+//      checked BEFORE the box opens, so a non-owner is never asked to type anything;
+//   3. confirmed by TYPING THE VENUE'S NAME exactly (spaces at either end ignored, capitals count). The
+//      Delete button stays disabled until it matches, and the click re-checks the text itself;
+//   4. sent by the r102 write rules: DB.deleteResult asks for Prefer: return=representation +
+//      select=slug, and zero rows deleted is a FAILURE ('norows'). The venue leaves the screen only
+//      after the server has echoed its row back as deleted.
+// WHAT A DELETE REMOVES: the venue's ap_clients row, i.e. everything in its record (products, invoices,
+// sales, recipes, suppliers, client info, notes, and its own copy of its audit periods). Its
+// ap_memberships rows go with it (ON DELETE CASCADE, B1).
+// WHAT IT LEAVES, deliberately not removed here (read from the schema):
+//   - ap_audit_sessions rows. That table has no foreign key, so they stay, still naming the slug.
+//     dbLoadAll attaches a period only to a venue with that slug, so they never show again, but
+//     every backup still carries them.
+//   - ap_mobile_counts rows. They stay, with client_slug cleared to NULL (ON DELETE SET NULL, B1).
+//   - the invoice PDFs under Invoices/<slug>/ in Storage.
+let _deleteClientBusy = false;
+function venueDeleteName(c) { return String((c && c.name) || '').trim() || clientSlug(c); }
+function venueDeleteNameMatches(typed, name) {
+  const want = String(name == null ? '' : name).trim();
+  return want !== '' && String(typed == null ? '' : typed).trim() === want;
+}
+
+// Returns false when refused, true when the typed-name box opened. Nothing is deleted until the name is
+// typed and Delete is pressed.
+async function deleteClient(id) {
   // Coerce to same type for comparison (handles string/number mismatch from Supabase)
   const c = clients.find(x => String(x.id) === String(id));
-  if(!c) { console.log('deleteClient: client not found for id', id); return; }
-  // r102 — the r98 refusal, which now also refuses while signed out.
-  if (refuseWriteBackendDown('Deleting ' + (c.name || 'this venue'))) return false;
+  if(!c) { console.log('deleteClient: client not found for id', id); return false; }
+  const name = venueDeleteName(c);
+  if (refuseWriteBackendDown('Deleting ' + name)) return false;
+  if (!DB._ready) {
+    alert('VENUE NOT DELETED\n\n' + name + ' is still there: ' + writeFailReasonText({ reason: 'notready' }) + '.');
+    return false;
+  }
+  if (_deleteClientBusy) return false;   // a second click while the owner check or a delete is on its way
+  _deleteClientBusy = true;
+  let own;
+  try { own = await authCheckOwner(); } finally { _deleteClientBusy = false; }
+  if (!own.owner) { alert(ownerRefuseText('Deleting a venue', own)); return false; }
+  openDeleteVenueModal(c);
+  return true;
+}
 
-  // Use a small inline modal instead of confirm() which can be blocked on file://
+// The Client info page's button: the venue on screen.
+function deleteActiveVenue() {
+  if (!activeClient) return false;
+  return deleteClient(activeClient.id);
+}
+
+// The typed-name box. An inline modal rather than confirm(), which can be blocked on file://.
+function openDeleteVenueModal(c) {
+  const id = c.id, name = venueDeleteName(c), N = rptEsc(name);
+  const prev = document.getElementById('delete-venue-overlay');
+  if (prev) prev.remove();
   const overlay = document.createElement('div');
+  overlay.id = 'delete-venue-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:9999;display:flex;align-items:center;justify-content:center;';
   overlay.innerHTML = `
-    <div style="background:var(--bg2);border:1px solid var(--border2);border-radius:16px;padding:28px;max-width:420px;width:90%;">
-      <div style="font-size:17px;font-weight:700;color:var(--text);margin-bottom:10px;">Delete ${c.name}?</div>
-      <div style="font-size:13px;color:var(--text2);margin-bottom:24px;line-height:1.6;">This will permanently remove all their data including products, audit sessions and variance history. This cannot be undone.</div>
+    <div role="dialog" aria-modal="true" aria-labelledby="del-title" style="background:var(--bg2);border:1px solid var(--border2);border-radius:16px;padding:28px;max-width:460px;width:90%;">
+      <div id="del-title" style="font-size:17px;font-weight:700;color:var(--text);margin-bottom:10px;">Delete ${N}?</div>
+      <div style="font-size:13px;color:var(--text2);margin-bottom:12px;line-height:1.6;">This permanently deletes the venue and everything in its record: products, invoices, sales, recipes, suppliers, client info and notes. <strong style="color:var(--text);">It cannot be undone</strong>, and there is no restore button. If the venue has any history, download a backup first (Finalise audit → Download backup).</div>
+      <div style="font-size:12px;color:var(--text3);margin-bottom:18px;line-height:1.6;">Not deleted: its audit-period records, its phone counts and its stored invoice PDFs stay on the server.</div>
+      <label for="del-name-input" style="display:block;font-size:12px;color:var(--text2);margin-bottom:6px;">To confirm, type the venue's name: <strong style="color:var(--text);font-family:var(--font-mono);">${N}</strong></label>
+      <input id="del-name-input" type="text" autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;padding:10px 12px;margin-bottom:20px;border-radius:8px;background:var(--bg3);border:1px solid var(--border2);color:var(--text);font-family:var(--font-ui);font-size:14px;outline:none;">
       <div style="display:flex;gap:10px;">
         <button id="del-cancel" style="flex:1;padding:11px;border-radius:10px;background:var(--bg3);border:1px solid var(--border2);color:var(--text);font-family:var(--font-ui);font-size:14px;font-weight:600;cursor:pointer;">Cancel</button>
-        <button id="del-confirm" style="flex:1;padding:11px;border-radius:10px;background:rgba(240,80,80,0.15);border:1px solid rgba(240,80,80,0.3);color:var(--red);font-family:var(--font-ui);font-size:14px;font-weight:600;cursor:pointer;">Delete client</button>
+        <button id="del-confirm" disabled style="flex:1;padding:11px;border-radius:10px;background:rgba(240,80,80,0.15);border:1px solid rgba(240,80,80,0.3);color:var(--red);font-family:var(--font-ui);font-size:14px;font-weight:600;cursor:not-allowed;opacity:0.4;">Delete venue</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
 
-  overlay.querySelector('#del-cancel').onclick  = () => overlay.remove();
-  overlay.querySelector('#del-confirm').onclick = async () => {
-    overlay.remove();
-    // r102 FIX 5 — the SERVER goes first, and the venue leaves this screen only once the server says
-    // its row is gone. The old order removed it here and then fired a DELETE whose answer nobody read,
-    // so a refused delete showed the venue as gone and brought it back at the next reload.
-    if(DB._ready) {
-      const res = await DB.deleteResult('ap_clients', '?slug=eq.' + encodeURIComponent(clientSlug(c)));
-      if(!res.ok) {
-        reportWriteFailure('Deleting venue ' + (c.name || clientSlug(c)), res.reason, res.status, writeFailDetail(res));
-        alert('VENUE NOT DELETED\n\n' + (c.name || clientSlug(c)) + ' is still there: ' + writeFailReasonText(res) + '.');
-        return;
-      }
-    }
-    clients = clients.filter(x => String(x.id) !== String(id));
-    if(activeClient && String(activeClient.id) === String(id)) {
-      activeClient = null;
-      document.getElementById('client-nav').style.display    = 'none';
-      document.getElementById('client-context').style.display= 'none';
-    }
-    renderOverview();
-    renderDropdown();
+  const input = overlay.querySelector('#del-name-input');
+  const btn   = overlay.querySelector('#del-confirm');
+  const sync  = () => {
+    const ok = venueDeleteNameMatches(input.value, name) && !_deleteClientBusy;
+    btn.disabled = !ok;
+    btn.style.opacity = ok ? '1' : '0.4';
+    btn.style.cursor  = ok ? 'pointer' : 'not-allowed';
+    return ok;
   };
+  input.oninput   = sync;
+  input.onkeydown = e => { if (e.key === 'Enter') btn.onclick(); else if (e.key === 'Escape') overlay.remove(); };
+  overlay.querySelector('#del-cancel').onclick = () => overlay.remove();
+  btn.onclick = async () => {
+    if (!sync()) return false;   // the disabled state is a convenience, not the guard
+    btn.disabled = true;
+    btn.textContent = 'Deleting…';
+    const ok = await confirmDeleteVenue(id, input.value);
+    overlay.remove();
+    return ok;
+  };
+  sync();
+  setTimeout(() => { try { input.focus(); } catch(e) {} }, 0);
+}
+
+// The delete itself. TRUE only when the server echoed the venue's row back as deleted.
+async function confirmDeleteVenue(id, typed) {
+  const c = clients.find(x => String(x.id) === String(id));
+  if (!c) return false;
+  const name = venueDeleteName(c);
+  if (!venueDeleteNameMatches(typed, name)) return false;   // the typed text is the authority, not the button
+  if (_deleteClientBusy) return false;
+  // Re-checked at the moment of the write: the login may have ended while the box was open.
+  if (refuseWriteBackendDown('Deleting ' + name)) return false;
+  const slug = clientSlug(c);
+  _deleteClientBusy = true;
+  let res;
+  try { res = await DB.deleteResult('ap_clients', '?slug=eq.' + encodeURIComponent(slug)); }
+  finally { _deleteClientBusy = false; }
+  if (!res.ok) {
+    reportWriteFailure('Deleting venue ' + name, res.reason, res.status, writeFailDetail(res));
+    alert('VENUE NOT DELETED\n\n' + name + ' is still there: ' + writeFailReasonText(res) + '.');
+    return false;
+  }
+  clients = clients.filter(x => String(x.id) !== String(id));
+  if (activeClient && String(activeClient.id) === String(id)) {
+    // Its pages would otherwise keep showing a venue that no longer exists.
+    activeClient   = null;
+    viewedPeriodId = null;
+    document.getElementById('client-nav').style.display     = 'none';
+    document.getElementById('client-context').style.display = 'none';
+    document.getElementById('sw-dot').style.background = '#444';
+    document.getElementById('sw-dot').textContent      = '—';
+    document.getElementById('sw-name').textContent     = 'Select a client';
+    document.getElementById('sw-role').textContent     = 'No client selected';
+    navigate('overview');
+  } else {
+    renderOverview();
+  }
+  renderDropdown();
+  showPersistToast('✓ Venue deleted — ' + name);
+  console.log('[AuditPro] r103 — venue deleted:', slug);
+  return true;
 }
 
 function toggleDropdown(){ document.getElementById('client-dropdown').classList.toggle('open'); }
@@ -2813,8 +2925,7 @@ function renderOverview() {
   // "you have no venues", which is the single most alarming way to be wrong.
   document.getElementById('overview-grid').innerHTML = dbDownNoticeHTML(true) + clients.map(c=>`
     <div class="overview-card" style="position:relative;">
-      <button onclick="event.stopPropagation();deleteClient(${c.id})" style="position:absolute;top:12px;right:12px;width:26px;height:26px;border-radius:6px;background:transparent;border:none;color:var(--text3);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;opacity:0.4;z-index:2;" title="Delete client">×</button>
-      <div onclick="selectClient(${c.id})" style="padding:18px 20px;display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--border);cursor:pointer;padding-right:44px;">
+      <div onclick="selectClient(${c.id})" style="padding:18px 20px;display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--border);cursor:pointer;">
         <div style="width:44px;height:44px;border-radius:10px;background:${c.color};display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;color:#0d0f12;flex-shrink:0;">${c.initials}</div>
         <div style="flex:1;min-width:0;">
           <div style="font-weight:600;font-size:15px;color:var(--text);">${c.name}</div>
@@ -2826,6 +2937,7 @@ function renderOverview() {
         <div><span style="font-size:11px;color:var(--text3);">Contact: </span><span style="font-size:12px;color:var(--text2);">${c.contact}</span></div>
         <div style="display:flex;align-items:center;gap:10px;">
           <span style="font-size:11px;color:var(--text3);">Last audit: <span style="font-family:var(--font-mono);color:var(--text2);">${c.lastAudit}</span></span>
+          <button class="ov-del-btn" onclick="event.stopPropagation();deleteClient(${c.id})" title="Delete this venue (owner only; you type its name to confirm)">Delete…</button>
           <span onclick="selectClient(${c.id})" style="padding:4px 12px;background:var(--bg3);border:1px solid var(--border2);border-radius:6px;font-size:11px;font-weight:600;color:var(--text2);cursor:pointer;">Open →</span>
         </div>
       </div>
@@ -5533,7 +5645,21 @@ function deleteSavedReport(idx) {
 let ciEditing = false;
 
 function renderClientInfo() {
-  const c = activeClient; if(!c||!c.info) return;
+  const c = activeClient; if(!c) return;
+  // r103 — the name on the Delete venue card, set before the no-info return below.
+  const delName = document.getElementById('ci-del-name');
+  if (delName) delName.textContent = venueDeleteName(c);
+  if(!c.info) {
+    // r103 — a venue with no site information (every venue addClient makes) used to return here
+    // WITHOUT clearing the page, so it kept showing the LAST venue's contacts and site codes, under
+    // this venue's name, above this venue's Delete button.
+    ciEditing = false;
+    document.getElementById('ci-edit-btn').textContent = 'Edit';
+    document.getElementById('ci-grid').innerHTML = '<div style="grid-column:1/-1;font-size:13px;color:var(--text3);padding:6px 2px;">No site information has been recorded for this venue.</div>';
+    const notesEl = document.getElementById('ci-notes-display');
+    if (notesEl) { notesEl.value = ''; notesEl.readOnly = true; }
+    return;
+  }
   const info = c.info;
   ciEditing = false;
   document.getElementById('ci-edit-btn').textContent = 'Edit';
@@ -18827,7 +18953,7 @@ function showSupabaseSetup() {
 // Build stamp — open DevTools console (F12) and check this matches the latest
 // deploy. If it shows an older value, you're on a cached version: hard-refresh
 // with Ctrl+Shift+R (Cmd+Shift+R on Mac) to load the new build.
-const APP_VERSION = '2026-06-10-r102';
+const APP_VERSION = '2026-06-10-r103';
 console.log('%c[AuditPro] build ' + APP_VERSION, 'color:#c8f064;font-weight:700;');
 DB.init();
 renderOverview();

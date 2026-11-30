@@ -2575,3 +2575,102 @@ recovery-link handling, which r102 deliberately does not do. An owner gate on `d
 `finaliseStocktake` wrapper still calls `dbSaveSession`/`dbSaveClient` after a refused finalise
 (pre-existing; harmless — they are refused too). `auth-design.md` §6 note 3 (an auditor's master
 write is refused under B5 and only `console.warn`s). Mobile's silent `loadProductsFromSupabase`.
+
+---
+
+## DELETE VENUE: OWNER-ONLY, NAME TYPED TO CONFIRM (r103)
+
+_Written directly into this file at r103, 30 Nov 2026._
+
+Desktop only; not a B step. r102 was approved on 25 Nov but not pushed until 30 Nov, and Jeremy's 8
+live checks passed the same day (`docs/auth-design.md` §4). Check 8 added a test venue,
+"B3A Test", and then found no way to delete it. **B3b is renumbered r104** (it was planned as r103).
+
+### What was measured before anything changed
+- **The delete existed but could not be seen.** It was a `×` in the corner of each Overview card,
+  styled `opacity:0.4` in `--text3` (`#5a5856` on `#141720`), with no label, and only on the Overview
+  page. One click on "Delete client" in a plain confirm deleted the venue.
+- **It was not owner-only.** r102's harness kept this deliberately (B5's `DELETE = is_owner()` was
+  to enforce it). Measured on the r102 build: an auditor login deletes a venue, with no name typed.
+- **`if (DB._ready)` skipped the server.** With the database not configured, r102 dropped the
+  venue from the screen without sending anything, and it came back on reload.
+- **Client info showed the wrong venue.** `renderClientInfo` returned early for a venue with no
+  `info` (every venue `addClient` makes), without clearing the page. So "B3A Test"'s Client info kept
+  1 Up's contacts and click-to-reveal site codes from the last render (measured on r102).
+- **What a delete reaches, from the schema.** `ap_audit_sessions` has no foreign key (baseline).
+  `ap_mobile_counts.client_slug` is `ON DELETE SET NULL` and `ap_memberships.client_slug` is
+  `ON DELETE CASCADE` (B1). `dbLoadAll` attaches a period row only to a venue whose slug matches.
+- **Live, read-only:** "B3A Test" is `c_1796002583035`, with 0 period rows, 0 phone counts,
+  0 products and 0 invoices. Across the live tables, no period row or tagged count names a missing
+  venue.
+
+### The change
+- **Two clear controls:** a labelled **Delete…** button on each Overview card (`.ov-del-btn`:
+  `--text2`, red on hover), and a **Delete venue** card at the bottom of Client info
+  (`deleteActiveVenue`).
+- **`deleteClient(id)`, now async:** refuses while signed out or with the database down
+  (`refuseWriteBackendDown`), or when it is not configured. Then the owner check
+  (`authCheckOwner` → `ownerRefuseText('Deleting a venue')`) runs **before** any box opens.
+  Returns false when refused, true when the box opened.
+- **`openDeleteVenueModal(c)`:** says the delete cannot be undone, what goes, and what stays. The
+  name is escaped (`rptEsc`); r102 interpolated it raw. The venue's name must be typed exactly:
+  spaces at either end are ignored, capitals count (`venueDeleteNameMatches`). Delete starts
+  disabled; the click re-checks the text, and a busy flag stops a double click from sending two
+  DELETEs.
+- **`confirmDeleteVenue(id, typed)`:** re-checks the typed name and the refusals at the moment of
+  the write, then sends ONE `DB.deleteResult('ap_clients', '?slug=eq.<slug>')`
+  (return=representation, select=slug, zero rows = `'norows'` = failure). On success it drops the
+  venue from memory. If it was the active venue, it also clears the period pin, resets the switcher
+  and goes to All clients. On failure, "VENUE NOT DELETED", the r98 banner, and the venue stays.
+- **`renderClientInfo`** now clears the page and says "No site information has been recorded for
+  this venue" when there is no `info`. Everything from `const info = c.info;` on is unchanged.
+
+### What a venue delete removes, and what it leaves
+It removes the `ap_clients` row, with the products, invoices, sales, recipes, suppliers, client
+info, notes and its copy of its periods. Its `ap_memberships` rows cascade. It **leaves**:
+- the `ap_audit_sessions` rows (invisible to the app, still in backups);
+- the `ap_mobile_counts` rows, untagged, so any venue can import them by code through r102's
+  `IS NULL` fallback until B3b;
+- the PDFs under `Invoices/<slug>/`.
+
+r103 deliberately does not delete these: removing more is a decision for Jeremy, and §3 makes a
+session delete owner-only too. For "B3A Test" there is nothing to leave.
+
+### Verified (scratchpad harness `r103/verify-r103.mjs`, 205 / 205, twice; `r103/mutants_r103.py`, 12 / 12)
+- **The r102 suite, kept as a regression run** (153 checks): sign-in, census, every call site
+  exercised (the delete's `DB.deleteResult` now sits in `confirmDeleteVenue`), 401 refresh, signed-out
+  refusals (`deleteClient` included), owner gates, zero-row writes, the Worker, sign-out. Its delete step
+  now awaits the owner check and types the name.
+  The unmodified r102 harness stops at that step on r103, exactly as intended: it clicks Delete
+  without awaiting or typing.
+- **Section V (41 checks):** opening the box sends only the owner check. 9 wrong names leave Delete
+  disabled; a forced click and Enter still send nothing; the exact name with spaces at the ends
+  enables it. Cancel sends nothing. A 403, a zero-row delete and an unreachable database each
+  refuse, and the venue stays. Signing out while the box is open, or the database not being
+  configured, refuses with nothing sent. A double click sends one DELETE. An auditor is refused
+  before any box opens, and a failed owner check is refused too. A name holding HTML is escaped.
+  The success path from Client info sends exactly `GET ap_profiles` → `DELETE ap_clients?slug=eq.<slug>&select=slug`
+  with the user's bearer. It leaves the other venue's row byte-identical and **every other table
+  untouched**, lands on All clients, and a fresh tab finds one venue, with the orphaned period
+  row on the server attached to nothing.
+- **Negative controls on r102 (4):** an auditor deleted a venue with no name typed; database not
+  configured → the venue left the screen with no request; Client info for "B3A Test" showed 1 Up's
+  contacts and site info; the only control was the `×` at `opacity:0.4`.
+- **Structural, r102 → r103:** changed exactly `deleteClient`, `renderClientInfo`, `renderOverview`
+  (so every compute function is byte-identical). Added exactly the five delete helpers, removed
+  none. `renderOverview` differs only in the control. Outside functions: only comments,
+  `APP_VERSION` and the busy flag. Outside the script: only the CSS and the Client info card.
+  Mobile files identical to HEAD.
+- **Mutants (12 / 12 caught by the check aimed at each):** owner check skipped, any name matches,
+  capitals ignored, the click trusting the button, no click-time refusal, no not-configured guard,
+  no busy guard, dropped from screen when refused, staying on the deleted venue's page, Client
+  info keeping the last venue, the name unescaped, and also deleting the period rows. Two of them
+  (no click-time refusal, no not-configured guard) are second safeguards: without them, nothing is
+  sent anyway, and only the wording differs.
+
+### Deliberately NOT in this build
+Deleting a venue's period rows, phone counts or PDFs. A way to add site info to a new venue
+(`toggleClientInfoEdit` still does nothing without `info`). Escaping venue names elsewhere in the
+app: the Overview card, the dropdown and every other template still interpolate `c.name` raw, as
+before. Hiding the delete controls from non-owners: they are refused on click, the `addClient`
+pattern. The phone (B3b / r104), the Worker (B4), any SQL (B5).
