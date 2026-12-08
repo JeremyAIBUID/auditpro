@@ -1,6 +1,6 @@
-// auditpro-proxi — the Cloudflare Worker behind Jeremyaibuild (repo: auditpro). Build B2
-// (= r100 + login checks in REPORT-ONLY mode; see the B2 section at the end of this file and
-// docs/auth-design.md §7).
+// auditpro-proxi — the Cloudflare Worker behind Jeremyaibuild (repo: auditpro). Build B4
+// (= r100 + the B2 login check + B4 ENFORCE mode; see the B2 and B4 sections at the end of this
+// file and docs/auth-design.md §7). With AUTH_MODE unset or "report" it behaves exactly as B2.
 //
 // The source of truth for this Worker is THIS FILE. It is deployed by pasting it into the
 // Cloudflare dashboard editor (Workers & Pages → auditpro-proxi → Edit code). It contains
@@ -15,17 +15,30 @@
 //   env.ALLOWED_SLUGS        OPTIONAL — comma-separated venue folder names, e.g.
 //                            "c_1775024388916". When set, uploads to any other folder are
 //                            refused. When unset, any well-formed folder name is accepted.
-//   env.AUTH_MODE            B2, OPTIONAL — a plain variable. Unset or "report" = check the
-//                            caller's Supabase login and LOG the result, refusing nothing.
-//                            This build has no other mode: any other value is logged as
-//                            unsupported and treated exactly like "report". Enforcement is B4.
+//                            B4: applies in both modes, and in enforce mode it is checked BEFORE
+//                            membership — a kill-switch no login can get past.
+//   env.AUTH_MODE            OPTIONAL — a plain variable.
+//                              unset or "report"  B2 exactly: check the caller's Supabase login
+//                                                 and LOG the result, refusing nothing.
+//                              "enforce"          B4: refuse unless the login is valid AND allowed,
+//                                                 before any call to Anthropic or Storage.
+//                              anything else      logged as unsupported and treated exactly like
+//                                                 "report" (as in B2). Case and spelling count.
+//                            ROLLBACK from enforce = set it back to "report" (or delete it).
 //                            env.SUPABASE_URL is also what the login check trusts (issuer + keys).
+//   env.SUPABASE_PUBLISHABLE_KEY  B4, a plain variable: the project's publishable key
+//                            (sb_publishable_…; public by design, the same value as
+//                            SUPABASE_CONFIG.key in index.html). Read ONLY in enforce mode, as the
+//                            apikey on the two membership RPCs, whose Bearer is the CALLER's own
+//                            token. Report mode never reads it.
 //
 // ROUTES
 //   OPTIONS  any path                     CORS preflight — as pre-r100, but B2 also allows the
-//                                         Authorization header (r102 will send a login token)
+//                                         Authorization header (r102 will send a login token).
+//                                         Never checked, in either mode.
 //   POST     /invoice-pdf?slug=…&ref=…    r100: store one invoice PDF and return its signed link
 //   anything else                         the Anthropic proxy — unchanged from the pre-r100 Worker
+//   In enforce mode every non-OPTIONS request passes the B4 gate first (the B4 section).
 //
 // The pre-r100 source was never in the repo. The Anthropic branch below reproduces the
 // behaviour observed from the live Worker on 2026-11-17: OPTIONS → 200, empty body, the three
@@ -63,6 +76,11 @@ export default {
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: CORS_PREFLIGHT_HEADERS });
     }
+    // B4 — enforce mode answers every other request through ONE gate (the B4 section). Report
+    // mode is the B2 path below, untouched.
+    if (authMode(env) === 'enforce') {
+      return enforcedFetch(request, env);
+    }
     // B2 — check who is calling and LOG it. This runs ALONGSIDE the request, never in front of
     // it: whatever it finds, and even if it fails outright, the request below is served
     // exactly as before. A preflight never carries a token (browsers do not send one), so it
@@ -79,8 +97,19 @@ export default {
 // ── The Anthropic proxy — UNCHANGED BEHAVIOUR. The four AI call sites in index.html
 // (generateAIQuestions, genReportAIComments, processDumpFile, processInvoiceWithAI) post to
 // the Worker's root and depend on exactly this: body forwarded as-is, reply always HTTP 200.
-async function anthropicProxy(request, env) {
+// B4 — `gate` is set in enforce mode ONLY, and is checked before anything is sent: the caller must
+// be staff (ap_is_staff), and max_tokens must be within the cap. With no gate (report mode) this is
+// exactly B2. After the gate, an allowed caller gets exactly what report mode would give.
+async function anthropicProxy(request, env, gate) {
+  if (gate) {
+    const refused = await requireStaff(env, gate);
+    if (refused) return refused;
+  }
   const body = await request.json();
+  if (gate) {
+    const refused = refuseMaxTokens(body, gate);
+    if (refused) return refused;
+  }
   const response = await fetch(ANTHROPIC_URL, {
     method: 'POST',
     headers: {
@@ -101,7 +130,9 @@ async function anthropicProxy(request, env) {
 // (a PDF of bounded size), writes it to one place (Invoices/<slug>/<ref>.pdf, a path IT
 // builds from two validated tokens), and signs only the path it has just written. The
 // client never supplies a path, a bucket, a header for Supabase or an expiry.
-async function handleInvoicePdf(request, env, url) {
+// B4 — `gate` is set in enforce mode ONLY (see the membership check below). With no gate (report
+// mode) this is exactly B2, and every check here runs unchanged in both modes.
+async function handleInvoicePdf(request, env, url, gate) {
   if (request.method !== 'POST') {
     return fail(405, 'method_not_allowed', 'Use POST to upload an invoice PDF.');
   }
@@ -132,6 +163,12 @@ async function handleInvoicePdf(request, env, url) {
   const allowed = String(env.ALLOWED_SLUGS || '').split(',').map(s => s.trim()).filter(Boolean);
   if (allowed.length && !allowed.includes(slug)) {
     return fail(403, 'slug_not_allowed', 'Uploads are not enabled for venue folder "' + slug + '".');
+  }
+  // B4 — enforce mode only: may this login work at THIS venue? Asked fresh on every upload, after
+  // the cheap local checks and ALLOWED_SLUGS, and before the body is read or Storage is called.
+  if (gate) {
+    const refused = await requireCanWork(env, gate, slug);
+    if (refused) return refused;
   }
 
   const contentType = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
@@ -365,7 +402,9 @@ async function checkAuth(request, env, now) {
   }
   if (typeof claims.exp !== 'number' || !Number.isFinite(claims.exp)) return invalid('exp');
   if (claims.exp <= nowS) return { result: 'expired' };
-  return { result: 'ok', sub: claims.sub.toLowerCase() };
+  // token: for B4's membership RPCs only (the caller's own token, sent back to Supabase as their
+  // Bearer). It is never logged: authLine and enforceLine print result, reason and sub only.
+  return { result: 'ok', sub: claims.sub.toLowerCase(), token: m[1] };
 }
 
 // → { key } or { reason: 'jwks_unavailable' | 'unknown_kid' }
@@ -435,3 +474,230 @@ function jsonPart(s) {
 }
 
 function invalid(reason) { return { result: 'invalid', reason }; }
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// B4 — ENFORCE (docs/auth-design.md §7). Only when AUTH_MODE is exactly "enforce".
+//
+// Every request except a preflight passes ONE gate, in this order, and is refused at the first
+// failure. Nothing reaches Anthropic or Storage until the gate has said yes.
+//
+//   1. The login — checkAuth above, the SAME rules B2 logs (not a re-derivation of them):
+//        missing                          → 401 auth_required
+//        expired                          → 401 token_expired   r102+ renews the login and retries
+//                                                              ONCE on exactly this (workerFetch)
+//        invalid, any other reason        → 401 token_invalid
+//      …except when the Worker could not check the login at all, which is not the token's fault:
+//        jwks_unavailable, internal       → 503 auth_check_failed
+//        not_configured (SUPABASE_URL)    → 500 not_configured
+//   2. Membership, asked of Supabase with the CALLER's own token (apikey = SUPABASE_PUBLISHABLE_KEY):
+//        AI route      ap_is_staff(), remembered per user for 5 minutes (a yes or a no; a failure
+//                      is never remembered)
+//        /invoice-pdf  ap_can_work(slug), asked on EVERY upload, after ALLOWED_SLUGS
+//      Only a literal JSON true is yes. A literal false → 403 not_a_member. The RPC unreachable,
+//      timed out, answering non-2xx, or answering anything but true/false → 503
+//      membership_check_failed: fail CLOSED, and the log line says why. SUPABASE_PUBLISHABLE_KEY
+//      missing or malformed → 500 not_configured, and nothing is sent.
+//   3. AI route only: max_tokens must be a whole number from 1 to MAX_TOKENS_CAP. The app's
+//      largest is 2000 (the two invoice readers; the others send 1000 and 1600). Missing or not a
+//      whole number → 400 bad_max_tokens; over the cap → 400 max_tokens_over_cap.
+//
+// After the gate, the request is served by the SAME code report mode uses, so an allowed caller
+// gets byte-for-byte what report mode would give, and every /invoice-pdf check runs unchanged.
+// Refusals carry the same headers as every other Worker error (JSON, ACAO *, no-store), so the
+// browser can read them; a 401 also carries WWW-Authenticate. CORS is unchanged.
+//
+// ONE log line per request. The token, any part of it, and the key are never logged:
+//   [auth] mode=enforce route=<anthropic|invoice-pdf> auth=<ok sub=<uuid>|missing|expired|invalid reason=<word>>
+//          [check=<is_staff|can_work> member=<yes|no|error>[ cache=<hit|miss>][ why=<word>]]
+//          status=<http status|threw>[ error=<code>]
+//   why: not_configured · rpc_unreachable · rpc_timeout · rpc_http_<status> · rpc_bad_answer
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+
+const MAX_TOKENS_CAP     = 4096;             // about twice the largest the app sends (2000)
+const RPC_TIMEOUT_MS     = 5000;
+const STAFF_CACHE_TTL_MS = 5 * 60 * 1000;    // an ap_is_staff answer is reused for 5 minutes, no longer
+const STAFF_CACHE_MAX    = 500;
+const PUBLISHABLE_KEY_RE = /^sb_publishable_[A-Za-z0-9_-]+$/;
+
+// Per Worker instance, like the key set: sub → { yes, at }. A new deploy starts with it empty.
+let staffCache = new Map();
+
+// The B2 reading of AUTH_MODE, plus exactly one new value.
+function authMode(env) {
+  const requested = env.AUTH_MODE == null ? '' : String(env.AUTH_MODE).trim();
+  return requested === 'enforce' ? 'enforce' : 'report';
+}
+
+async function enforcedFetch(request, env) {
+  const url   = new URL(request.url);
+  const route = url.pathname === INVOICE_ROUTE ? 'invoice-pdf' : 'anthropic';
+  const log   = { route, auth: null, check: '', member: '', cache: '', why: '', status: '', error: '' };
+  try {
+    const res = await enforcedServe(request, env, url, route, log);
+    log.status = String(res.status);
+    return res;
+  } finally {
+    console.log(enforceLine(log));
+  }
+}
+
+async function enforcedServe(request, env, url, route, log) {
+  const now = Date.now();
+  let a;
+  try {
+    a = await checkAuth(request, env, now);
+  } catch (e) {
+    a = { result: 'invalid', reason: 'internal' };   // as B2's reportAuth classifies a throw
+  }
+  log.auth = a;
+  if (a.result !== 'ok') return tokenRefusal(a, log);
+  const gate = { sub: a.sub, token: a.token, now, log };
+  return route === 'invoice-pdf'
+    ? handleInvoicePdf(request, env, url, gate)
+    : anthropicProxy(request, env, gate);
+}
+
+function tokenRefusal(a, log) {
+  if (a.result === 'missing') {
+    return refuse(log, 401, 'auth_required', 'Sign in first: this request carries no login token.', 'Bearer');
+  }
+  if (a.result === 'expired') {
+    return refuse(log, 401, 'token_expired', 'The sign-in has expired. Renew it and send the request again.',
+      'Bearer error="invalid_token"');
+  }
+  if (a.reason === 'not_configured') {
+    return refuse(log, 500, 'not_configured',
+      'The Worker is not configured to check logins: SUPABASE_URL must look like https://<project>.supabase.co.');
+  }
+  if (a.reason === 'jwks_unavailable' || a.reason === 'internal') {
+    return refuse(log, 503, 'auth_check_failed',
+      'The Worker could not check the sign-in just now, so nothing was sent. Try again in a minute.');
+  }
+  return refuse(log, 401, 'token_invalid', 'The login token was not accepted.', 'Bearer error="invalid_token"');
+}
+
+// The ONE way the gate refuses: the r100 error shape (fail), plus a WWW-Authenticate on a 401.
+function refuse(log, status, error, message, wwwAuthenticate) {
+  log.error = error;
+  const res = fail(status, error, message);
+  if (wwwAuthenticate) res.headers.set('WWW-Authenticate', wwwAuthenticate);
+  return res;
+}
+
+// AI route: the owner, or an auditor at any venue (design §2). → null (allowed) or a refusal.
+async function requireStaff(env, gate) {
+  const log = gate.log;
+  log.check = 'is_staff';
+  const hit = staffCache.get(gate.sub);
+  let yes;
+  if (hit && gate.now >= hit.at && gate.now - hit.at < STAFF_CACHE_TTL_MS) {
+    log.cache = 'hit';
+    yes = hit.yes;
+  } else {
+    log.cache = 'miss';
+    const r = await membershipRpc(env, gate.token, 'ap_is_staff', {});
+    if (r.why) return membershipFailure(log, r.why);
+    yes = r.yes;
+    staffCache.delete(gate.sub);                        // re-insert, so the oldest entry is first
+    staffCache.set(gate.sub, { yes, at: gate.now });
+    while (staffCache.size > STAFF_CACHE_MAX) staffCache.delete(staffCache.keys().next().value);
+  }
+  log.member = yes ? 'yes' : 'no';
+  if (yes) return null;
+  return refuse(log, 403, 'not_a_member',
+    'This login is not the owner or an auditor at any venue, so it cannot use the AI features.');
+}
+
+// /invoice-pdf: may this login work at THIS venue (design §2)? Never remembered. → null or a refusal.
+async function requireCanWork(env, gate, slug) {
+  const log = gate.log;
+  log.check = 'can_work';
+  const r = await membershipRpc(env, gate.token, 'ap_can_work', { p_slug: slug });
+  if (r.why) return membershipFailure(log, r.why);
+  log.member = r.yes ? 'yes' : 'no';
+  if (r.yes) return null;
+  // slug has passed SLUG_RE by now, so it is safe to name.
+  return refuse(log, 403, 'not_a_member',
+    'This login cannot work at venue "' + slug + '", so it cannot store invoices there.');
+}
+
+function membershipFailure(log, why) {
+  log.member = 'error';
+  log.why = why;
+  if (why === 'not_configured') {
+    return refuse(log, 500, 'not_configured',
+      'The Worker is not configured to check access: SUPABASE_PUBLISHABLE_KEY must be set to the ' +
+      'project\'s publishable key (sb_publishable_…). Nothing was sent.');
+  }
+  return refuse(log, 503, 'membership_check_failed',
+    'The Worker could not check this login\'s access just now, so nothing was sent. Try again in a minute.');
+}
+
+// Ask one B1 RPC about the CALLER. → { yes: true } | { yes: false } | { why: <word> }. Never throws.
+async function membershipRpc(env, token, fn, args) {
+  const supabaseUrl = String(env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const key         = String(env.SUPABASE_PUBLISHABLE_KEY || '').trim();
+  if (!SUPABASE_URL_RE.test(supabaseUrl) || !PUBLISHABLE_KEY_RE.test(key)) return { why: 'not_configured' };
+  let res;
+  try {
+    // Headers are BUILT, never copied: nothing from the caller's request reaches Supabase except
+    // the token checkAuth has just verified, so the answer is about THIS login and no other.
+    res = await fetch(supabaseUrl + '/rest/v1/rpc/' + fn, {
+      method:  'POST',
+      headers: {
+        'apikey':        key,
+        'Authorization': 'Bearer ' + token,
+        'Content-Type':  'application/json',
+        'Accept':        'application/json',
+      },
+      body:   JSON.stringify(args),
+      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+    });
+  } catch (e) {
+    return { why: e && e.name === 'TimeoutError' ? 'rpc_timeout' : 'rpc_unreachable' };
+  }
+  if (!res.ok) {
+    if (res.body) res.body.cancel().catch(() => {});
+    return { why: 'rpc_http_' + (/^\d{3}$/.test(String(res.status)) ? res.status : 'other') };
+  }
+  let text;
+  try {
+    text = await res.text();
+  } catch (e) {
+    return { why: e && e.name === 'TimeoutError' ? 'rpc_timeout' : 'rpc_unreachable' };
+  }
+  let answer;
+  try { answer = JSON.parse(text); } catch (e) { return { why: 'rpc_bad_answer' }; }
+  if (answer === true)  return { yes: true };
+  if (answer === false) return { yes: false };
+  return { why: 'rpc_bad_answer' };
+}
+
+// AI route: bound the size of an answer (and so its cost). → null (within the cap) or a refusal.
+function refuseMaxTokens(body, gate) {
+  const n = body && typeof body === 'object' && !Array.isArray(body) ? body.max_tokens : undefined;
+  if (!Number.isInteger(n) || n < 1) {
+    return refuse(gate.log, 400, 'bad_max_tokens',
+      'max_tokens must be a whole number from 1 to ' + MAX_TOKENS_CAP + '.');
+  }
+  if (n > MAX_TOKENS_CAP) {
+    return refuse(gate.log, 400, 'max_tokens_over_cap',
+      'max_tokens is ' + n + '; this Worker allows at most ' + MAX_TOKENS_CAP + '.');
+  }
+  return null;
+}
+
+function enforceLine(log) {
+  const a = log.auth || { result: 'invalid', reason: 'internal' };
+  let line = '[auth] mode=enforce route=' + log.route + ' auth=' + a.result;
+  if (a.reason) line += ' reason=' + a.reason;
+  if (a.result === 'ok') line += ' sub=' + a.sub;
+  if (log.check) {
+    line += ' check=' + log.check + ' member=' + (log.member || 'unknown');
+    if (log.cache) line += ' cache=' + log.cache;
+    if (log.why) line += ' why=' + log.why;
+  }
+  line += ' status=' + (log.status || 'threw');
+  if (log.error) line += ' error=' + log.error;
+  return line;
+}

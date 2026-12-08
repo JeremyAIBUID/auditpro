@@ -85,7 +85,7 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B2** | Worker **log-only** mode. It verifies logins and refuses nothing (§7). **Done: deployed live 25 Nov 2026** (`271c1d6`, see below). |
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
-| **B4** | Worker **enforce**. |
+| **B4** | Worker **enforce**. **Written and harness-tested 9 Dec 2026; committed, NOT deployed** (§7, "B4 — enforce"). Jeremy deploys it with `AUTH_MODE` still `report`, then switches it to `enforce`. |
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. |
 | **B6** | Close-out. |
 
@@ -93,8 +93,9 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
-old code overwrites that code's earlier count (below); no fix is built yet. Next: "Before B5.4"
-below, and B4.**
+old code overwrites that code's earlier count (below); no fix is built yet. B4 (Worker enforce) is
+written and harness-tested 9 Dec 2026, and committed; it is not deployed yet (§7). Next: deploy B4,
+then "Before B5.4" below.**
 
 ### Before B5.4 (locking `ap_mobile_counts`)
 In this order, each one confirmed before the next:
@@ -271,10 +272,11 @@ baseline and ran r101's real request shapes against them.
      0 products, 0 invoices. It was deleted the same day; re-measured afterwards, nothing was left
      behind.
 
-## 7. The Worker's login check (B2 reports it, B4 will enforce it)
+## 7. The Worker's login check (B2 reports it, B4 enforces it)
 
 Recorded 24 Nov 2026 with B2. Its rules come from the B2 brief. The code is the B2 section of
-`worker/auditpro-proxi.js`. B4 must enforce **these same rules**, not a re-derivation of them.
+`worker/auditpro-proxi.js`. B4 must enforce **these same rules**, not a re-derivation of them. It
+does: B4 refuses on the result of the same `checkAuth` that B2 logs.
 
 ### What a token must be
 
@@ -305,8 +307,11 @@ Each request gets exactly one result:
 
 - **Unset, or `report`:** check, log one line, then serve the request exactly as r100 did,
   whatever the result.
-- **No other mode exists in B2.** Any other value, `enforce` included, is named in the log as
-  unsupported and changes nothing. Enforcement is written in B4.
+- **`enforce` (B4):** refuse before anything is sent upstream unless the login is valid and allowed.
+  See "B4 — enforce" below.
+- **Any other value** is named in the log as unsupported and treated exactly like `report`. That
+  includes `Enforce` and `ENFORCE`: the value must be exactly `enforce`. (In B2, `enforce` itself was
+  one of these.)
 
 ### Choices made while writing B2 (not in the brief)
 
@@ -362,11 +367,11 @@ B2 (`271c1d6`) is live. Checked three ways:
     `route=invoice-pdf`. Jeremy can see them in the Cloudflare log; from here only the
     responses could be checked.
 
-### Left for B4 (not decided here)
+### Left for B4 by B2, and how B4 decided it
 
-- What enforce refuses, route by route. For example, whether AI calls need `ap_is_staff()` and
-  uploads need `ap_can_work(slug)` (§2).
-- Whether the allowed origin is tightened.
+- What enforce refuses, route by route: **AI calls need `ap_is_staff()`, uploads need
+  `ap_can_work(slug)`** (§2), as below.
+- Whether the allowed origin is tightened: **not in B4.** CORS is unchanged.
 
 ### What r102 (B3a) already expects of B4
 
@@ -379,3 +384,142 @@ The desktop is built against these. If B4 does it differently, the desktop must 
   Worker.
 - **Preflights still need `Access-Control-Allow-Headers: Content-Type, Authorization`** (B2 already
   sends it).
+
+B4 keeps all three. The harness runs the desktop's own `workerFetch` and `workerSaysTokenExpired`,
+taken from `index.html`, against the enforcing Worker (below).
+
+### B4 — enforce (written 9 Dec 2026; committed, NOT deployed)
+
+The code is the B4 section of `worker/auditpro-proxi.js`. It changes the Worker only: no app file,
+no SQL. With `AUTH_MODE` unset or `report`, B4 is B2 (measured, below).
+
+**The gate.** With `AUTH_MODE` = `enforce`, every request except a preflight is checked first, in
+this order. The first failure is the answer, and nothing reaches Anthropic or Storage before the gate
+says yes.
+
+| Step | Result | Answer |
+|---|---|---|
+| 1. The login (`checkAuth`, the rules above) | `missing` | **401 `auth_required`** |
+| | `expired` | **401 `token_expired`** (r102+ renews and retries once) |
+| | `invalid`, any reason except the two below | **401 `token_invalid`** |
+| | `invalid reason=jwks_unavailable` or `internal` | **503 `auth_check_failed`** |
+| | `invalid reason=not_configured` (`SUPABASE_URL`) | **500 `not_configured`** |
+| 2. Membership | the RPC answers `false` | **403 `not_a_member`** |
+| | the RPC unreachable, timed out, non-2xx, or answering anything but `true`/`false` | **503 `membership_check_failed`** |
+| | `SUPABASE_PUBLISHABLE_KEY` missing or not `sb_publishable_…` | **500 `not_configured`**, nothing sent |
+| 3. AI route only: `max_tokens` | missing, or not a whole number ≥ 1 | **400 `bad_max_tokens`** |
+| | over **4096** | **400 `max_tokens_over_cap`** |
+
+- **Membership is asked of Supabase with the caller's own token.** `apikey` is
+  `SUPABASE_PUBLISHABLE_KEY` (a new plain variable); `Bearer` is the token step 1 has just verified.
+  The headers are built, never copied.
+  - **AI route:** `ap_is_staff()`. The answer, yes or no, is remembered per user for **5 minutes**, per
+    Worker instance, at most 500 users. A failure is never remembered. So a login removed from every
+    venue keeps AI for up to 5 minutes; a new auditor waits up to 5.
+  - **`/invoice-pdf`:** `ap_can_work(slug)`, asked on **every** upload. It comes after the request's
+    own local checks and after `ALLOWED_SLUGS` (still an extra kill-switch, which no login gets past),
+    and before the body is read or Storage is called.
+  - Only a literal JSON `true` is yes (§2).
+- **The cap.** The largest `max_tokens` the app sends is **2000** (the two invoice readers; the
+  other two send 1000 and 1600). 4096 is about twice that.
+- **After the gate, a request is served by exactly the code report mode uses.** So an allowed caller
+  gets byte-for-byte what report mode gives. Every `/invoice-pdf` check, CORS, and the Anthropic
+  "always 200, whatever Anthropic said" behaviour are unchanged.
+- **A refusal has the r100 error shape:** `{ ok: false, error, message }` with `Content-Type: application/json`,
+  `Access-Control-Allow-Origin: *` and `Cache-Control: no-store`, so the browser can read it. r102 tests
+  only `error === 'token_expired'`. A 401 also carries `WWW-Authenticate`.
+- **One log line per request** (the token, any part of it, and the key are never logged):
+
+  ```
+  [auth] mode=enforce route=<anthropic|invoice-pdf> auth=<ok sub=<uuid>|missing|expired|invalid reason=<word>>
+         [check=<is_staff|can_work> member=<yes|no|error>[ cache=<hit|miss>][ why=<word>]]
+         status=<http status|threw>[ error=<code>]
+  ```
+
+  `why` is one of `not_configured`, `rpc_unreachable`, `rpc_timeout`, `rpc_http_<status>`,
+  `rpc_bad_answer`. Report mode logs B2's line, unchanged.
+
+**Choices made while writing B4 (not in the brief):**
+- **"The Worker could not check" is not "your token is bad".** An unreachable key set
+  (`jwks_unavailable`) or an internal error answers 503 `auth_check_failed`, not 401. A bad
+  `SUPABASE_URL` answers 500 `not_configured`. All three still refuse.
+- **The `max_tokens` cap applies in enforce mode only.** Report mode must stay B2 exactly, so rolling
+  back is one variable.
+- **Membership is checked before the cap.** A login that is not allowed gets 403 whatever it sent.
+- **`enforce` must be spelled exactly.** Any other value is report mode, named in the log, as in B2.
+
+**Verified** (scratchpad harness `b4/verify-b4.mjs`, **4094 / 4094**; everything external stubbed,
+no network):
+- **Report mode = B2, byte for byte.** That covers the response, every outbound call and every log
+  line, under 8 values of `AUTH_MODE`, with and without the new variable, over 57 requests (3649
+  checks). Report mode never calls an RPC.
+- **Every bad login is refused.** No token, garbage, `Basic`, HS256, `alg: none`, no or unknown
+  `kid`, a bad signature, the wrong issuer, audience or role, a non-UUID `sub`, anonymous, `iat` in
+  the future, and expired, on both routes. Each gets the right code and headers. Nothing is
+  forwarded, no RPC is called, and the request body is never read.
+- **A valid login that is not allowed** gets 403 with exactly one RPC, carrying the caller's own token.
+  That covers no membership, a client, and an auditor uploading to another venue.
+- **The owner is served byte-identically to report mode and to B2.** That holds for Anthropic 200,
+  400 and 529, and for all 16 upload cases.
+- **A failing RPC refuses.** Unreachable, a 5-second timeout, 401/404/500, `"true"`, `[true]`,
+  `{…}`, `1`, `null`, HTML and empty all answer 503, and the log names why. A missing or wrong key
+  answers 500.
+- **The cache** hits at 4 m 59 s and misses at 5 m 00 s. A "no" is remembered, failures are not,
+  uploads are asked every time, and the 500-user bound evicts the oldest.
+- **The cap:** each `max_tokens` the app sends (read from `index.html`) is forwarded unchanged, 4096
+  is forwarded, and 4097 or a bad value is refused.
+- **The desktop contract,** with the real `workerFetch`: expired → one refresh → retried → served;
+  `token_invalid` and `not_a_member` are not retried, and there is no loop.
+- **The logs:** no token part, key or secret in any line, and every enforce line fits the grammar
+  above.
+- **Negative control:** with B2 as the subject, every enforce group fails, so no group is vacuous.
+  **16 / 16 mutants caught**, among them fail-open, a truthy RPC answer accepted, the cache at
+  50 minutes, membership before `ALLOWED_SLUGS`, the secret key sent to the RPC, the token logged,
+  and the cap at 1000.
+- **Structural:** 14 of B2's 17 functions and all 18 of its top-level constants are byte-identical
+  in B4. The other three differ only by the `gate` lines, and `checkAuth` by also returning the token.
+- `node --check` passes.
+
+**Measured live, read-only, 9 Dec 2026:** both RPCs exist. Called with the publishable key and no
+login, each answers `401` `42501 permission denied`. So the Worker can get a yes only with a real
+user's token. The `true` answer itself needs a login; Jeremy's console pre-check below shows it.
+
+**Deploy (Jeremy), in this order:**
+1. **Back up the live Worker.** Cloudflare → Workers & Pages → `auditpro-proxi` → Edit code. Select
+   all of the code, copy it, and save it in a file on your computer. Cloudflare also keeps earlier
+   versions under Deployments.
+2. **Deploy B4 in report mode.** In the same editor, replace everything with the whole of
+   `worker/auditpro-proxi.js`. Its first line says "Build B4". Deploy. Leave `AUTH_MODE` as it is
+   (unset or `report`).
+3. **Add the variable.** Settings → Variables and Secrets → Add. Type: Text; Name:
+   `SUPABASE_PUBLISHABLE_KEY`; Value: the project's publishable key (Supabase → Project Settings →
+   API Keys; it starts `sb_publishable_`, and the desktop uses the same one). Deploy.
+4. **Confirm nothing changed.** Run an AI feature on the desktop; it works. The Cloudflare log shows
+   `[auth] mode=report route=anthropic auth=ok sub=…`, as before. Then, in the signed-in desktop's
+   console, run the read-only pre-check:
+
+   ```js
+   for (const [fn, body] of [['ap_is_staff', {}], ['ap_can_work', { p_slug: 'c_1775024388916' }]]) {
+     const r = await sbFetch(SUPABASE_CONFIG.url + '/rest/v1/rpc/' + fn,
+       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+     console.log(fn, r.status, await r.text());
+   }
+   ```
+
+   Expect `ap_is_staff 200 true` and `ap_can_work 200 true`. Anything else: stop here.
+5. **Switch on.** Settings → Variables and Secrets → `AUTH_MODE` = `enforce` (exactly; add it as
+   Text if it is not there). Deploy.
+6. **Live checks:**
+   - **A request with no token gets 401:** `POST /invoice-pdf` → `auth_required`, where report
+     mode answered `415 not_pdf`; `POST /` with `{}` → `auth_required`.
+   - **The desktop's AI comments still work.** The log shows `[auth] mode=enforce route=anthropic
+     auth=ok sub=… check=is_staff member=yes cache=miss status=200`.
+   - **A PDF upload still works.** The app's only upload is inside an invoice import, which is
+     refused while no period is open, and `attachInvoicePDF` has no button. So the check calls the
+     app's own `uploadInvoicePDF` from the console with a tiny test PDF, under the ref
+     `B4-LIVE-CHECK`. It returns a signed link, and the log shows `check=can_work member=yes
+     status=200`. It writes one test file, `Invoices/c_1775024388916/B4-LIVE-CHECK.pdf`.
+
+**Roll back in one step:** set `AUTH_MODE` back to `report` (or delete it) and Deploy. The Worker
+is then B2 exactly. To go back to the B2 code itself, use Deployments → roll back, or paste the
+backup from step 1.
