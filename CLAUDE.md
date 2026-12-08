@@ -9,7 +9,7 @@ apps with Supabase persistence. No framework, no build step — pure vanilla JS.
 
 **Build history:** the full per-build write-ups (r79–r100 — rationale, live measurements, harness results, deliberately-deferred items) are in `docs/build-history.md`, which is NOT auto-loaded; read the relevant section before changing that area.
 
-**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1, B2 and B3a done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) was pushed and live 30 Nov, and "B3A Test" is deleted (verified live 30 Nov: nothing left behind). B3b = r104 (phone sign-in, venue-tagged counts, plus the desktop delete-label fix) is written and harness-tested 30 Nov, committed, NOT pushed until Jeremy approves and runs the phone live checks. Next after r104: B5.4's prerequisites (every phone on r104, then remove the desktop's `IS NULL` import fallback), B4.**
+**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1, B2 and B3a done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) was pushed and live 30 Nov, and "B3A Test" is deleted (verified live 30 Nov: nothing left behind). B3b = r104 (phone sign-in, venue-tagged counts, plus the desktop delete-label fix) was pushed and live 30 Nov, and Jeremy's live checks passed 9 Dec, confirmed on the server (AP-3128 rewritten 9 Dec, tagged `c_1775024388916`). The check found that a re-sync under an old code overwrites that code's earlier count (see "Mobile → Desktop handoff"); no fix is built yet. Next: B5.4's prerequisites (every phone on r104, then remove the desktop's `IS NULL` import fallback), B4.**
 
 ---
 
@@ -356,6 +356,14 @@ that changes no row, the code belongs to another count: a phone-made code is rep
 and a code typed from the desktop is refused. Nothing is ever deleted (r101 deleted any venue's
 count holding the code, then posted). Desktop Reject only clears the staged rows; the server row
 stays.
+
+**Known defect (found live 9 Dec 2026, not fixed yet): a reused code overwrites an older count.**
+- The phone keeps its session code per venue until **Reset for next audit**.
+- A later count synced under that code hits the duplicate, and the same-venue PATCH rewrites the
+  earlier row. On 9 Dec a 1-line test replaced AP-3128's 78-line 21 Aug count, already imported
+  into period seq 1.
+- The desktop's re-import of a known code also replaces that code's `importedCounts` record.
+- Details: `docs/auth-design.md` §4.
 
 ```
 Client,<venue>
@@ -713,8 +721,8 @@ until B5, and the Worker only logs until B4. The phone got the same in B3b (r104
 
 ## Sign-in on the phone (r104 / B3b)
 The phone mirrors r102: the same supabase-js 2.118.0 (same `src` and SRI as `index.html`), **auth
-only**, with every data request hand-written through ONE door. Written and harness-tested 30 Nov 2026;
-**committed, not pushed**.
+only**, with every data request hand-written through ONE door. **Live since 30 Nov 2026**; Jeremy's live
+checks passed 9 Dec 2026, and the server showed the synced count, tagged (`docs/auth-design.md` §4).
 - **Sign in once per device.** The session is supabase-js's default localStorage entry (the same
   `sb-<ref>-auth-token` key as the desktop: same origin, so one browser shares one login). It survives
   closing the app and refreshes itself. **An iOS home-screen app keeps its own storage, separate

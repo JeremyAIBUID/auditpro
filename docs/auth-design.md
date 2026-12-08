@@ -84,22 +84,25 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B1** | Foundation SQL: `sql/b1-foundation.sql`, `b1-verify.sql`, `b1-rollback.sql`. Purely additive. **Done 24 Nov 2026** (see below). |
 | **B2** | Worker **log-only** mode. It verifies logins and refuses nothing (§7). **Done: deployed live 25 Nov 2026** (`271c1d6`, see below). |
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
-| **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Written and harness-tested 30 Nov 2026; committed, not yet pushed.** The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
+| **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. |
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. |
 | **B6** | Close-out. |
 
-**Status as of 30 Nov 2026: B0, B1, B2 and B3a are done. B3a (r102, desktop sign-in) went live on
+**Status as of 9 Dec 2026: B0, B1, B2, B3a and B3b are done. B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
-not a B step) went live the same day. B3b (r104, the phone) is written and harness-tested; it is
-committed, not pushed, until Jeremy approves and runs the phone live checks.**
+not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
+30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
+old code overwrites that code's earlier count (below); no fix is built yet. Next: "Before B5.4"
+below, and B4.**
 
 ### Before B5.4 (locking `ap_mobile_counts`)
 In this order, each one confirmed before the next:
 1. **r104 is live, and EVERY phone in use runs it.** Each phone should show
    `3.8-2026-06-10-r104`, be signed in, and have synced one count that arrived tagged. A phone
    still on r101 sends no token and no `client_slug`, so §3's policy refuses its every write
-   (§6 notes 2 and 4).
+   (§6 notes 2 and 4). **r104 live since 30 Nov 2026; Jeremy's phone verified 9 Dec 2026** (AP-3128,
+   tagged, below). Any other phone in use still needs the same check.
 2. **Then remove the desktop's `client_slug IS NULL` import fallback** in `importByCode` (the
    comment above it still says "REMOVE … in B3b (r103)"). While it exists, an untagged count can be
    imported into any venue by its code. That includes counts untagged by a venue delete (§6 note 7).
@@ -108,6 +111,46 @@ In this order, each one confirmed before the next:
 r104 also fixed the desktop's delete-venue box (r103), which showed the venue name in CAPITALS: a
 global `label` rule uppercased it, while the typed match is case-sensitive. That is the only desktop
 change in r104.
+
+### r104 live, and what its checks showed (9 Dec 2026)
+r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of
+`31812e3` succeeded. On 9 Dec both pages served the r104 stamps. Jeremy ran the checks on 9 Dec 2026:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Phone: sign in | pass |
+| 2 | Phone: the venue list loads | pass |
+| 3 | Phone: product search | pass |
+| 4 | Phone: counting with no signal | pass |
+| 5 | Phone: Accept & sync | pass |
+| 6 | Desktop: import that count by code | pass |
+| 7 | Phone: still signed in after closing and reopening the app | pass |
+| 8 | Phone: signed out, sync is refused | pass |
+| 9 | Desktop: the delete-venue box shows "1 Up Sports Bar" in its real case | pass |
+
+**Confirmed on the server** (read-only GET, 9 Dec 2026): `ap_mobile_counts` row 25, code `AP-3128`,
+`created_at` 2026-12-08 21:12:34 UTC (9 Dec 10:12 NZDT), 1 line, `client_slug` `c_1775024388916`, and
+the CSV's `ClientId` line the same. Row 24 (`AP-5723`, 24 July) was unchanged, and there is no other
+row. The desktop imported it 8 s later (`importedCounts`: 21:12:42 UTC). A first read earlier on
+9 Dec found no new row at all; the sync was re-run, and the server then showed it. A sync check
+counts only when the server shows the row.
+
+**Found by the check: a re-sync under an old code overwrites that code's earlier count.** No fix is
+built yet.
+- The phone keeps its session code per venue until **Reset for next audit**, and this phone had kept
+  `AP-3128` since 21 August. r104's INSERT hit the duplicate code. Its PATCH (code + this venue's
+  slug, meant for a re-sync of the SAME count) then rewrote the 21 August row with the 1-line test.
+- **The 78-line August CSV is gone from the server.** No backup holds it, because backups exclude
+  `ap_mobile_counts`. What it fed survives: it was imported on 21 Aug (21:03:25 UTC), and it is the
+  closing count of period seq 1 ("September 2026", `rolledover`, 50 products).
+- The desktop's re-import then replaced the `importedCounts` record for `AP-3128` (21 Aug, 78 lines →
+  9 Dec, 1 line). The old record is in the 19 Nov backup.
+- §3's per-venue policy allows this PATCH (it is the venue's own row), so B5.4 does not stop it.
+
+The first sync attempt stopped on a message about a Kirin product. The only message in the sync path
+that names a product is r90's "shadowed product" confirm in `acceptAndSync`: a phone-made product
+under a name the venue catalogue now uses. It is a confirm, not a refusal (Cancel stops, OK syncs),
+and it is not an r104 change.
 
 ### What live showed on 30 Nov 2026 (read-only probes)
 - **"B3A Test" is deleted, and left nothing behind.** Only 1 Up Sports Bar remains in `ap_clients`.
@@ -190,7 +233,9 @@ baseline and ran r101's real request shapes against them.
 2. **The phone must send `client_slug` before B5 locks `ap_mobile_counts`.** r101's insert carries
    no `client_slug`, so under §3 it is refused for everyone, the owner included. **r104 sends it on
    every count** (the server slug). It never deletes, and it updates only a row whose code AND
-   `client_slug` are its own, so §3's per-venue policy changes nothing it does. See "Before B5.4" in §4.
+   `client_slug` are its own, so §3's per-venue policy changes nothing it does. That includes
+   overwriting an OLDER count of its own venue under a reused code (found live 9 Dec 2026, §4). See
+   "Before B5.4" in §4.
 3. **Master writes are owner-only, so an auditor's master write is refused.** That includes
    `addToMasterCatalogue` (density edits from `saveProduct` and invoice import). r101 only
    `console.warn`s on that failure, so an auditor's density correction would silently never reach
