@@ -2972,3 +2972,31 @@ desktop's re-import replaced that code's `importedCounts` record, and no backup 
 - Showing a phone's count_id on screen. It is not something a person types.
 - The duplicate `id="sync-status-row"` on the sync screen (r104 and earlier). The first one is used.
 - The Worker, the compute path and the report (FIX 7).
+
+### Live (recorded 11 Dec 2026)
+- **SQL first, 10 Dec 2026.** Jeremy ran `sql/r105-count-id.sql` and `r105-verify.sql` (14/14).
+  Before the push, a read-only check of the live table found:
+  - 2 rows, each with its own uuid `count_id`, and 0 untagged;
+  - AP-5723 (88 lines) and AP-3128 (1 line) otherwise unchanged.
+- **Then the push, 10 Dec 2026** (`949fa7c..4f5b924`, 18:05 NZDT). It also carried B4's Worker source
+  `c308c10`; pushing does not deploy the Worker. GitHub Pages served
+  `2026-06-10-r105` / `3.8-2026-06-10-r105` within a minute. The served `index.html`, `mobile.html`
+  and `mobile2.html` are byte-identical to the commit.
+- **Jeremy's live checks passed (reported 11 Dec 2026):**
+  - a sync made a new row, and a re-sync updated that row in place;
+  - Reset gave a new code and a new row;
+  - a manual sync to `AP-3128` was refused;
+  - AP-5723 and AP-3128 were untouched.
+- **Confirmed on the server, read-only, 11 Dec 2026:**
+  - AP-5723 (`created_at` 2026-07-24 20:36:11 UTC) and AP-3128 (2026-12-08 21:16:22 UTC) have the
+    same CSV md5 as before the push.
+  - Every row has its own `count_id`; 0 untagged.
+  - Jeremy deleted the test rows AP-2779 and AP-6611. AP-4019 (row 34, 1 line, synced 2026-12-10
+    20:40:14 UTC) was still on the server at that read.
+- **Not yet seen live:** the desktop's re-import question, and a schema-3 backup.
+  - The venue's import list holds only AP-5723 and AP-3128.
+  - The AP-3128 entry is dated 2026-12-10 06:42:35 UTC, about 1½ hours after the push. It has no
+    `syncedAt` and replaced the earlier entry, so a desktop page still running r104 wrote it. r105's
+    `markCountImported` is the only writer of that list in r105, and it always appends with
+    `syncedAt`.
+  - **An open desktop tab keeps its old build until it is reloaded.**

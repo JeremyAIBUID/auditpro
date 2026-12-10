@@ -89,15 +89,15 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. |
 | **B6** | Close-out. |
 
-**Status as of 9 Dec 2026: B0, B1, B2, B3a and B3b are done. B3a (r102, desktop sign-in) went live on
+**Status as of 11 Dec 2026: B0, B1, B2, B3a and B3b are done. B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
 old code overwrites that code's earlier count (below). B4 (Worker enforce) is written and
 harness-tested 9 Dec 2026, and committed; it is not deployed yet (§7). **r105 (count identity, not a B
-step) is written and harness-tested 10 Dec 2026 and committed, NOT pushed, and its SQL is NOT run yet**
-("r105 — count identity", below). It fixes that overwrite and does "Before B5.4" step 2. Next: run
-r105's SQL, then push r105, then deploy B4, then the rest of "Before B5.4" below.**
+step) is live: its SQL was applied 10 Dec 2026, the app was pushed the same day, and the live checks
+passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite and does "Before B5.4"
+step 2. Next: deploy B4, then the rest of "Before B5.4" below.**
 
 ### Before B5.4 (locking `ap_mobile_counts`)
 In this order, each one confirmed before the next:
@@ -109,7 +109,7 @@ In this order, each one confirmed before the next:
 2. **Then remove the desktop's `client_slug IS NULL` import fallback** in `importByCode` (the
    comment above it still says "REMOVE … in B3b (r103)"). While it exists, an untagged count can be
    imported into any venue by its code. That includes counts untagged by a venue delete (§6 note 7).
-   **Done in r105** (committed 10 Dec 2026, not live yet). The live table held no untagged count
+   **Done in r105** (live 10 Dec 2026). The live table held no untagged count
    that day (read-only: 2 rows, both tagged). This makes step 1's "any other phone" check urgent:
    once r105 is live, a count from a phone still on r101 arrives untagged, and the desktop answers
    "not found" for its code. The count is not lost (it is on the server, and on the phone).
@@ -147,7 +147,7 @@ row. The desktop imported it 8 s later (`importedCounts`: 21:12:42 UTC). A first
 counts only when the server shows the row.
 
 **Found by the check: a re-sync under an old code overwrites that code's earlier count.** Fixed by
-r105 ("r105 — count identity", below): committed 10 Dec 2026, not live yet.
+r105 ("r105 — count identity", below): live 10 Dec 2026, live checks passed 11 Dec.
 - The phone keeps its session code per venue until **Reset for next audit**, and this phone had kept
   `AP-3128` since 21 August. r104's INSERT hit the duplicate code. Its PATCH (code + this venue's
   slug, meant for a re-sync of the SAME count) then rewrote the 21 August row with the 1-line test.
@@ -158,7 +158,7 @@ r105 ("r105 — count identity", below): committed 10 Dec 2026, not live yet.
   9 Dec, 1 line). The old record is in the 19 Nov backup.
 - §3's per-venue policy allows this PATCH (it is the venue's own row), so B5.4 does not stop it.
 
-### r105 — count identity (written 10 Dec 2026; committed, NOT pushed; SQL NOT run)
+### r105 — count identity (SQL applied and app live 10 Dec 2026; live checks passed 11 Dec)
 The fix for the overwrite above. Not a B step. Full write-up: `docs/build-history.md`, "EVERY COUNT
 GETS ITS OWN IDENTITY (r105)".
 - **SQL** (`sql/r105-count-id.sql`, `r105-verify.sql`, `r105-rollback.sql`): `ap_mobile_counts.count_id`
@@ -177,6 +177,23 @@ GETS ITS OWN IDENTITY (r105)".
 - **The order:** the SQL first, then push r105. The r104 apps work the same before and after the
   SQL, because the DEFAULT gives an r104 INSERT an id. An r105 phone on a server without the column
   refuses to sync and names the SQL, writing nothing.
+- **Live, in that order:**
+  - Jeremy ran the SQL and `r105-verify.sql` (14/14) on 10 Dec 2026. A read-only check confirmed
+    both rows had their own `count_id` and were otherwise unchanged.
+  - Then the push (`4f5b924`), the same day. Pages served r105 within a minute, byte-identical to
+    the commit.
+- **Jeremy's live checks passed (reported 11 Dec 2026):**
+  - a sync made a new row, and a re-sync updated it in place;
+  - Reset gave a new code and a new row;
+  - a manual sync to `AP-3128` was refused.
+- **The server, read 11 Dec 2026 (read-only):**
+  - `AP-5723` and `AP-3128` have the same `created_at` and CSV as before the push.
+  - Every row has its own `count_id`, and none is untagged.
+  - Jeremy deleted the test rows; `AP-4019` (1 line) was still there at that read.
+- **Not yet seen live: the desktop's re-import question.** At 06:42 UTC on 10 Dec, about 1½ hours
+  after the push, AP-3128 was imported by a desktop page still running r104 (its entry has no
+  `syncedAt`, which r105 always writes). That replaced the code's earlier entry, as r104 does. **An
+  open desktop tab keeps its old build until it is reloaded.**
 
 The first sync attempt stopped on a message about a Kirin product. The only message in the sync path
 that names a product is r90's "shadowed product" confirm in `acceptAndSync`: a phone-made product
@@ -303,7 +320,7 @@ baseline and ran r101's real request shapes against them.
      but every backup still includes them. (§3: deleting them is the owner's alone.)
    - `ap_mobile_counts`: **kept**, with `client_slug` cleared to NULL (`ON DELETE SET NULL`). An
      untagged count can be imported into **any** venue by its code while r102's `IS NULL` fallback
-     exists. That is one more reason to remove it: **r105 does** (committed 10 Dec 2026).
+     exists. That is one more reason to remove it: **r105 does** (live 10 Dec 2026).
    - Storage: the PDFs under `Invoices/<slug>/` are **kept**.
    - "B3A Test" (`c_1796002583035`), measured live 30 Nov 2026: 0 period rows, 0 phone counts,
      0 products, 0 invoices. It was deleted the same day; re-measured afterwards, nothing was left
