@@ -2832,3 +2832,143 @@ Phone + one desktop line; no Worker, no SQL, no policy.
 - `removeItem` saving to storage.
 - Retrying a product push made while signed out or offline: it stays on the phone, as in r101.
 - The Worker (B4), any SQL or policy (B5).
+
+---
+
+## EVERY COUNT GETS ITS OWN IDENTITY (r105)
+
+_Written directly into this file at r105, 10 Dec 2026._
+
+Not a B step, but it must land before B5.4 locks `ap_mobile_counts`. r104's live check on 9 Dec found
+the defect (`docs/auth-design.md` §4). The phone keeps its session code per venue until **Reset for
+next audit**, so a 1-line test synced under `AP-3128`, the code this phone had kept since 21 August.
+r104's re-sync PATCH (matched on code + venue) then rewrote the 78-line August count's row. The
+desktop's re-import replaced that code's `importedCounts` record, and no backup held
+`ap_mobile_counts`. The August figures survive only as period seq 1's closing count.
+
+### What was measured before anything changed
+- **Live, read-only (10 Dec 2026):**
+  - `ap_mobile_counts` holds 2 rows, both tagged `c_1775024388916`: `AP-5723` (24 Jul, 88 lines) and
+    `AP-3128` (1 line). 0 untagged, so FIX 4 is safe.
+  - `AP-3128`'s `created_at` now reads 2026-12-08 21:16:22 UTC, not the 21:12:34 recorded on 9 Dec, so
+    the row was rewritten once more after that read.
+  - No `count_id` column yet (a `select=count_id` answers 400 `42703`).
+  - The catalogue's six Kirin rows are all 330 ml cans with no tare. None carries `_userAdded` or `vol`,
+    the two fields a phone-made product is saved with, so none is a phone-made row as the phone saved
+    it. The server therefore cannot show which phone copy raised the 9 Dec Kirin box.
+- **In the code (r104):**
+  - Every code is drawn from 9,000 values in 5 places. Nothing but the code tells two counts apart.
+  - The re-sync PATCH is filtered on code + venue. `markCountImported` overwrites the code's record in
+    place. `importByCode` re-stages a known code without a word. `BACKUP_NOT_INCLUDED` names
+    `ap_mobile_counts` as "transient".
+  - **The false alarm is real.** `saveMobileProduct` keeps its product in the phone's storage flagged
+    `_userAdded` after `pushProductToSupabase('create')` has saved it to the catalogue. On the next
+    load, `loadProductsFromSupabase` finds that name in the catalogue and reports a clash: the
+    product clashes with itself. The r90 box then fires at every sync, whatever the count holds.
+
+### The change
+- **FIX 1, SQL** (`sql/r105-count-id.sql`, `r105-verify.sql`, `r105-rollback.sql`, the B1 pattern):
+  - `ap_mobile_counts.count_id uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE`; each existing row gets
+    its own id. `UNIQUE (code)` stays.
+  - It ends with `notify pgrst, 'reload schema'`.
+  - The DEFAULT is what keeps the live r104 phone working: its INSERT sends no `count_id`.
+- **FIX 2, phone:**
+  - `startNewCount()` sets a new code AND a new `newCountId()` (`crypto.randomUUID`, falling back to
+    `getRandomValues`) at every venue start, then `loadFromStorage` restores the saved count's own. A
+    count saved by r104 has none, so it keeps the new one.
+  - `saveToStorage` keeps `countId` beside `code`; that line is its only change.
+  - `pushCountToSupabase`: INSERT with `count_id`. On a duplicate, a PATCH filtered on **`count_id` +
+    venue**, never on code. One row back = this count's own earlier sync, updated (and moved, for a
+    code the desktop typed). Zero rows, or a duplicate on the PATCH = the code is another count's: it
+    is never touched, and a phone-made code is renewed while a typed one is refused. `count_id` is
+    saved before anything is sent.
+  - A server without the column answers PGRST204 / 42703. The phone then refuses as `notready`, names
+    the SQL, and writes nothing.
+  - Reset: a new code AND a new `count_id`.
+  - `syncWithCode` gives the phone its own code back when the typed one is refused.
+- **FIX 3, desktop import:**
+  - `markCountImported` APPENDS `{ code, at, lines, countId, syncedAt }`.
+  - `priorCountImports` matches by code OR count_id. `reimportConfirmText` lists each earlier import
+    (when, how many lines, same count / a DIFFERENT count / the same count under another code), says
+    what the server holds now, and says what OK and Cancel do. It is asked BEFORE staging.
+  - The list shows every import with its time.
+- **FIX 4:** `importByCode` filters `client_slug=eq.<venue>` only.
+- **FIX 5, phone:**
+  - The r90 box is asked only for clashes this count contains (`countedCollisions`). It spells out
+    "OK = sync anyway" and "Cancel = do NOT sync now. Nothing is sent", and Cancel toasts "Not synced".
+  - The false alarm: `sameVessel` compares `unitVol || vol || 750`, `tareG` and `fullG`. The same
+    vessel is adopted silently, at load and in `loadFromStorage`. A different vessel (Penguins
+    5 L vs 700 ml, or a tare changed on the desktop since) is still reported.
+- **FIX 6, backup:** schema 3. `ap_mobile_counts` is in `BACKUP_TABLES` and out of
+  `BACKUP_NOT_INCLUDED`. Each venue's summary has `mobileCounts`. The restore text names
+  `on_conflict=count_id`.
+
+### Verified (scratchpad `r105/h/`, all on the final files)
+- **`sql-test.mjs`, 38 / 38** (PGlite in the B1 state, 2 rows):
+  - Forward → "applied · 2 · 2 · 2 · 0". Every older column of both rows is byte-identical, and the
+    verify passes 14 / 14.
+  - A second run is refused and changes nothing.
+  - r104's INSERT gets a default id, and its PATCH keeps the id.
+  - A duplicate code or `count_id` is 23505. A NULL or a malformed id is refused.
+  - The rollback keeps every row byte-identical, a second rollback is refused, and re-apply works.
+  - The guards: no B1, or no `UNIQUE (code)`, is refused and changes nothing.
+  - **13 mutants each fail exactly the verify checks aimed at them.** Two first "failed" on my
+    expectations, not the verify: a NULL id also fails the distinct check, and an extra column also
+    fails the older-columns list. Both are true positives; the expectations were corrected.
+- **`phone-test.mjs`, 63 / 63.** The real phone script (r105, plus r104 as the control) runs in a vm
+  against real Postgres behind a PostgREST stand-in. Every "untouched" is a whole-row diff with the
+  changed set derived.
+  - A re-sync changes one row (its own) and only `csv_data` / `lines` / `created_at`. The PATCH is
+    filtered on `count_id` + venue, and the phone says "Re-synced".
+  - **Jeremy's exact state** (an r104 count under AP-3128, no id): the AP-3128 row is byte-identical,
+    one new row lands under a fresh code, the phone names AP-3128 as left alone, and the next re-sync
+    updates the new row only. **r104 rewrites AP-3128 (the defect reproduced).**
+  - Reset gives a new id and code. Count 2 drawing count 1's code becomes a new row, and count 1's row
+    is byte-identical.
+  - **Two phones on AP-7777**, one after the other and concurrently: two rows, each holding its own
+    count, and each re-sync touches only its own row. **r104: B overwrites A.**
+  - A typed free code moves this count's row. A typed taken code is refused, nothing changes, and the
+    phone keeps its code.
+  - Before the SQL: `notready`, nothing written, the SQL named. The r104 phone works before and after
+    the SQL.
+  - 25 lines counted through the real `addItem` sent 0 requests.
+  - FIX 5: no box for a clash the count does not contain (r104 asks). The box when it does: Cancel
+    sends nothing, OK syncs. **The phone's own saved product, reopened: no clash** (r104 reports it).
+    A tare changed since is still reported.
+  - Across a mixed session, every write is an INSERT or a PATCH by `count_id`, there is no DELETE, and
+    both pre-existing rows stay byte-identical.
+- **`desktop-test.mjs`, 31 / 31.** The real import, history and backup functions, extracted byte-exact
+  with acorn, against the same server.
+  - A first import asks nothing and records `countId` / `syncedAt`.
+  - A re-import asks once, naming when, lines, "this same count", the server's count, OK and Cancel.
+    Cancel leaves staging, history and the venue byte-identical. OK appends, and the first entry is
+    byte-identical.
+  - The pre-r105 AP-3128 entry (22 Aug 2026, 9:03 am NZ, 78 lines) is named and kept. A different
+    count under the same code is named as one, and so is the same count under another code.
+  - FIX 4: the lookup is `client_slug=eq.` only, and neither an untagged nor another venue's count
+    imports (r104 imports the untagged one). r104 asks nothing and overwrites the August entry.
+  - The backup after and before the SQL holds `ap_mobile_counts` byte-identical to the table: schema
+    3, the header and note count it, and the six earlier tables are there. r104 has none. An
+    unreadable `ap_mobile_counts` refuses the whole export.
+- **`structural.mjs`, 22 / 22** (acorn, every top-level declaration):
+  - **Phone:** exactly 10 functions changed (the connect, storage, sync and reset paths), 6 added, none
+    removed. 185 of 195 byte-identical, among them all 45 named counting / scan / weigh / BLE /
+    CSV / door functions, and 91 by name pattern. `saveToStorage` = r104 + exactly one line.
+  - **Desktop:** exactly 4 functions changed (`importByCode`, `markCountImported`,
+    `renderImportedCountsHint`, `buildBackupBundle`), 2 added. 500 of 504 byte-identical, among them
+    all 38 named compute / report / finalise / door / backup-read functions.
+  - Markup is identical in both files, and the Worker has no diff. The twins are byte-identical.
+- `node --check` and brace balance pass on all 11 script blocks.
+- **The harness caught two whitespace slips of my own:** the edit tool had stripped the trailing space
+  from two untouched `saveToStorage` lines and from one blank line. They were restored byte-exact; no
+  line now differs by whitespace alone.
+
+### Deliberately NOT in this build
+- Restoring the August `importedCounts` entry for AP-3128 (it is in the 19 Nov backup), or recovering
+  the 78-line CSV. The CSV cannot be recovered; its figures are period seq 1's closing.
+- Moving the key to `(client_slug, code)`, or dropping `UNIQUE (code)`. r104 phones still rely on it.
+- Stopping an r104 phone from overwriting by code. Only updating the phone does that: it reloads to
+  r105 the first time it opens with signal.
+- Showing a phone's count_id on screen. It is not something a person types.
+- The duplicate `id="sync-status-row"` on the sync screen (r104 and earlier). The first one is used.
+- The Worker, the compute path and the report (FIX 7).

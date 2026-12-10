@@ -15227,9 +15227,11 @@ async function importByCode() {
 
   // r102 FIX 7 — through the ONE Supabase door (DB.getResult → sbFetch), so it carries the signed-in
   // login's token, and FILTERED TO THIS VENUE:
-  //   • client_slug = the active venue OR client_slug IS NULL. The null half is a FALLBACK for counts
-  //     from the r101 phone, which does not tag its counts yet (B1 tagged the old ones).
-  //     REMOVE `client_slug.is.null` in B3b (r103), once the phone sends client_slug.
+  //   • client_slug = the active venue, and nothing else. r105 FIX 4: the `client_slug IS NULL` half
+  //     is GONE. It was a fallback for the r101 phone, which did not tag its counts; every phone tags
+  //     them since r104 (B3b), and the live table held no untagged count when r105 was built (read
+  //     10 Dec 2026). An untagged count (an r101 phone's, or one left by a deleted venue) can no
+  //     longer be imported into any venue by its code.
   //   • newest first, one row. UNIQUE (code) makes that one row today; this stays right when the key
   //     moves to (client_slug, code) (auth-design.md §5).
   //   • the answer is CHECKED. A refused or failed request used to read as "Code not found in cloud",
@@ -15238,13 +15240,21 @@ async function importByCode() {
     showPersistToast('Fetching count from cloud…');
     const res = await DB.getResult('ap_mobile_counts',
       '?code=eq.' + encodeURIComponent(code)
-      + '&or=(client_slug.eq.' + encodeURIComponent(clientSlug(venue)) + ',client_slug.is.null)'
+      + '&client_slug=eq.' + encodeURIComponent(clientSlug(venue))
       + '&order=created_at.desc.nullslast&limit=1&select=*');
     if (!res.ok) { alert(importByCodeFailText(code, res)); return; }
     const data = res.rows;
     if(data && data.length > 0) {
       const record = data[0];
-      const already = (activeClient?.importedCounts||[]).some(x => x.code === code);
+      // r105 FIX 3 — a count imported before (by its code, or by its count_id under any code) is
+      // imported again ONLY when the user says so, told when and how many lines. It used to re-stage
+      // silently, which is how the 1-line 9 Dec test replaced the staged view of AP-3128 without a word.
+      // Asked BEFORE anything is staged: Cancel leaves the Stocktake page exactly as it was.
+      const prior = priorCountImports(venue, code, record.count_id);
+      if(prior.length && !confirm(reimportConfirmText(venue, code, record, prior))) {
+        showPersistToast('Not imported — ' + code + ' was imported before, and nothing was changed');
+        return;
+      }
       // r89 FIX 2 — FALSE is the ONE refusal signal (r80). A refused import staged nothing,
       // so it must NOT be recorded as consumed: markCountImported would label the code
       // "Imported" on the import screen and the user would believe the count had landed.
@@ -15253,9 +15263,9 @@ async function importByCode() {
         showPersistToast('Import refused — fix the product names, then enter ' + code + ' again');
         return;
       }
-      markCountImported(code, record.lines);
-      showPersistToast(already
-        ? `↻ Re-imported ${code} — ${record.lines} lines (already imported earlier)`
+      markCountImported(code, record.lines, record);
+      showPersistToast(prior.length
+        ? `↻ Imported ${code} again — ${record.lines} lines (imported ${prior.length} time${prior.length === 1 ? '' : 's'} before; every import is kept in the list)`
         : `✓ Count imported — ${record.lines} lines from ${record.client}`);
       return;
     } else {
@@ -15282,15 +15292,55 @@ function importByCodeFailText(code, res) {
 // "Imported" and the user knows it was already consumed. Stored on the client object
 // (ap_clients.data JSONB) — schema-safe, no ap_mobile_counts column needed. Re-import is
 // still allowed (re-stages, replacing mobileRows) so a mistaken finalise can be recovered.
-function markCountImported(code, lines) {
+// r105 FIX 3 — EVERY import is a new entry; an earlier one is never replaced. Until r105 a re-import
+// overwrote the code's record in place, so on 9 Dec 2026 "21 Aug, 78 lines" became "9 Dec, 1 line"
+// and the only trace of the August import was a backup. Each entry keeps r45's { code, at, lines }
+// and adds, when the server row carries them, countId (the count's own identity, r105) and syncedAt
+// (the row's created_at: when the phone last synced it), so a later import can tell the SAME count
+// from a different count that happened to reuse the code.
+function markCountImported(code, lines, record) {
   const c = activeClient;
   if(!c || !code) return;
   if(!Array.isArray(c.importedCounts)) c.importedCounts = [];
-  const at = new Date().toISOString();
-  const existing = c.importedCounts.find(x => x.code === code);
-  if(existing) { existing.at = at; existing.lines = lines; }
-  else c.importedCounts.push({ code, at, lines });
+  const r = record || {};
+  const entry = { code, at: new Date().toISOString(), lines };
+  if(r.count_id)   entry.countId  = r.count_id;
+  if(r.created_at) entry.syncedAt = r.created_at;
+  c.importedCounts.push(entry);
   dbSaveClient(c);
+}
+
+// r105 FIX 3 — this venue's earlier imports of a count: every entry with this CODE, and every entry
+// with this COUNT_ID (the same count, under whatever code it had then). Oldest first.
+function priorCountImports(c, code, countId) {
+  return ((c && Array.isArray(c.importedCounts)) ? c.importedCounts : [])
+    .filter(x => x && (x.code === code || (countId && x.countId === countId)))
+    .slice()
+    .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+}
+
+// r105 FIX 3 — the ONE wording for "this was imported before". It names each earlier import (when, how
+// many lines, and whether it was this same count), what the server holds now, and what each button does.
+function reimportConfirmText(c, code, record, prior) {
+  const when = iso => {
+    const d = iso ? new Date(iso) : null;
+    return (d && !isNaN(d)) ? d.toLocaleString('en-NZ', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'an unknown time';
+  };
+  const lines = n => (n == null || n === '') ? '? lines' : (n + ' line' + (Number(n) === 1 ? '' : 's'));
+  const rowId = record && record.count_id;
+  const which = x => !x.countId || !rowId
+      ? (x.code === code ? '' : ' — under code ' + x.code)
+      : x.countId === rowId
+        ? (x.code === code ? ' — this same count' : ' — this same count, then under code ' + x.code)
+        : ' — a DIFFERENT count that used the same code';
+  return 'ALREADY IMPORTED — IMPORT AGAIN?\n\n'
+    + code + ' was imported into ' + ((c && c.name) || 'this venue') + ' before:\n'
+    + prior.map(x => '  • ' + when(x.at) + ' — ' + lines(x.lines) + which(x)).join('\n') + '\n\n'
+    + 'On the server now: ' + lines(record && record.lines)
+    + ((record && record.created_at) ? ', synced ' + when(record.created_at) : '') + '.\n\n'
+    + 'OK = import it again. It replaces the count staged on the Stocktake page, and this import is '
+    + 'added to the list (the earlier ones stay).\n'
+    + 'Cancel = do not import. Nothing changes.';
 }
 
 // Open the import modal, refreshing the "previously imported" hint first.
@@ -15311,13 +15361,14 @@ function renderImportedCountsHint() {
   el.innerHTML = `<div style="border-top:1px solid var(--border);margin-top:16px;padding-top:12px;">
     <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.07em;color:var(--text3);margin-bottom:8px;">Previously imported</div>
     ${list.map(x=>{
-      const d = x.at ? new Date(x.at).toLocaleDateString('en-NZ',{day:'numeric',month:'short'}) : '';
+      // r105 — with every import kept, one code can appear more than once: the time tells them apart.
+      const d = x.at ? new Date(x.at).toLocaleString('en-NZ',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}) : '';
       return `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:12px;">
         <span style="color:var(--text2);"><span style="font-family:var(--font-mono);">${x.code}</span> · ${x.lines||0} lines${d?` · ${d}`:''}</span>
         <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:var(--green);border:1px solid rgba(91,227,180,0.4);border-radius:20px;padding:1px 9px;">Imported</span>
       </div>`;
     }).join('')}
-    <p style="font-size:11px;color:var(--text3);margin-top:8px;">Re-entering a code above re-imports it (replaces the staged count) — use this to recover from a mistaken finalise.</p>
+    <p style="font-size:11px;color:var(--text3);margin-top:8px;">Every import is kept in this list. Re-entering a code above asks first, naming when it was imported and how many lines, then replaces the staged count — use this to recover from a mistaken finalise.</p>
   </div>`;
 }
 
@@ -18557,9 +18608,9 @@ function dbDownNoticeHTML(full) {
 // from the server, REFUSING rather than writing a partial file, and taken AUTOMATICALLY at
 // the one moment a period stops being editable and becomes permanent history.
 
-const BACKUP_SCHEMA_VERSION = 2;   // r102: + ap_profiles, ap_memberships (schema 1 readers still work)
+const BACKUP_SCHEMA_VERSION = 3;   // r102: + ap_profiles, ap_memberships · r105: + ap_mobile_counts (schema 1 and 2 readers still work)
 
-// ── THE FOUR TABLES dbLoadAll READS (+ r102's two auth tables, below), and therefore what a backup must carry. Verified
+// ── THE FOUR TABLES dbLoadAll READS (+ r102's two auth tables and r105's phone counts, below), and therefore what a backup must carry. Verified
 // against dbLoadAll, which reads ap_master_products, ap_clients, ap_audit_sessions and
 // ap_batches — in that order — and nothing else.
 //
@@ -18573,6 +18624,12 @@ const BACKUP_SCHEMA_VERSION = 2;   // r102: + ap_profiles, ap_memberships (schem
 // r102 (B3a) — plus the two AUTH tables B1 added. Who may do what is part of the account now: a
 // project rebuilt without them has no owner, so once B5 locks the tables nobody could see anything.
 // `order` is per table because those two have no `id` column.
+//
+// r105 FIX 6 — plus ap_mobile_counts, the phone counts as synced. r99 left it out as "transient": a
+// count is imported into a period and lives there afterwards. But the CSV on the server is the only
+// copy of the count AS COUNTED, and on 9 Dec 2026 a re-sync overwrote the 78-line 21 August count
+// with a 1-line test. No backup held it, so it is gone (its figures survive only as period seq 1's
+// closing count). It is small (one row per sync), so every backup carries it now.
 const BACKUP_TABLES = [
   { table: 'ap_clients',         order: 'id.asc', why: 'venues — products, auditSessions (client copy), deliveries, invoiceArchive, recipes, suppliers, sales, wasteRows, importedCounts, _salesBlacklist, info' },
   { table: 'ap_audit_sessions',  order: 'id.asc', why: 'audit periods — opening/purchases/sales/closing/varRows/amendments. THIS is the copy that wins at load, overwriting the client copy.' },
@@ -18580,6 +18637,7 @@ const BACKUP_TABLES = [
   { table: 'ap_batches',         order: 'id.asc', why: 'cocktail batches' },
   { table: 'ap_profiles',        order: 'user_id.asc', why: 'r102 — the logins the app knows: user_id, email (a display copy), is_owner. Written only through the SQL Editor (B1).' },
   { table: 'ap_memberships',     order: 'user_id.asc,client_slug.asc', why: 'r102 — who works at which venue: user_id, client_slug, role (auditor | client). Written only through the SQL Editor (B1).' },
+  { table: 'ap_mobile_counts',   order: 'id.asc', why: 'r105 — every phone count as synced: code, count_id (the count\'s own identity, r105), client_slug, csv_data (the count itself, line by line), lines, created_at (when it was last synced). The only copy of a count as counted; the desktop keeps only what it imported.' },
 ];
 
 // Stated in the header rather than left to be discovered by whoever eventually needs it. A
@@ -18587,7 +18645,6 @@ const BACKUP_TABLES = [
 // "whether it is complete" is only answerable against a stated definition of complete.
 const BACKUP_NOT_INCLUDED = [
   'Invoice PDFs. They live in Supabase STORAGE (private bucket "Invoices", path {clientSlug}/{invoiceRef}.pdf), not in any table. The signed URLs stored on each delivery (d.pdfUrl) point into that bucket and would not survive the project being deleted.',
-  'ap_mobile_counts — the mobile-to-desktop count handoff. Transient by design: a count is staged there under a session code, imported into a period, and thereafter lives in that period. It also remains on the phone in localStorage until the next audit.',
   'ap_products — legacy/unused. It holds no live data; it appears only in the bootstrap SQL.',
   'API keys. No key of any kind is written into this file.',
   'Supabase Auth itself (auth.users — passwords, sign-in history). It cannot be read through the REST API. ap_profiles and ap_memberships refer to it by user_id, so a restore into a NEW project must re-create the same logins first.',
@@ -18733,6 +18790,11 @@ function buildBackupBundle(fetched, trigger, closedPeriodLabel) {
     const k = r && r.client_slug;
     if (k) sessByClient[k] = (sessByClient[k] || 0) + 1;
   });
+  const countsByClient = {};   // r105 — phone counts per venue (an untagged one is in rowCounts only)
+  (fetched.tables['ap_mobile_counts'] || []).forEach(r => {
+    const k = r && r.client_slug;
+    if (k) countsByClient[k] = (countsByClient[k] || 0) + 1;
+  });
   const venues = (fetched.tables['ap_clients'] || []).map(r => {
     const d = (r && r.data) || {};
     return {
@@ -18746,6 +18808,7 @@ function buildBackupBundle(fetched, trigger, closedPeriodLabel) {
       invoiceArchive:        (d.invoiceArchive   || []).length,
       suppliers:             (d.suppliers       || []).length,
       importedCounts:        (d.importedCounts  || []).length,
+      mobileCounts:          countsByClient[r ? r.slug : ''] || 0,
       wasteRows:             (d.wasteRows       || []).length,
       // _salesBlacklist is an OBJECT on live data — { cats: [], products: [] } — not the
       // array the docs describe, so a plain .length reports undefined and JSON.stringify
@@ -18778,7 +18841,7 @@ function buildBackupBundle(fetched, trigger, closedPeriodLabel) {
     venues:    venues,
     notIncluded: BACKUP_NOT_INCLUDED,
     sensitive: 'ap_clients[].data.info can hold site credentials entered on the Client info page (WiFi password, alarm code, safe code — the ones marked sensitive). Store this file accordingly.',
-    restore:   'There is deliberately NO restore button in the app (r99): a bad restore is worse than no backup. To restore, upsert these rows back with a SECRET key (sb_secret_…, from a terminal — Supabase refuses a secret key sent from a browser) — POST /rest/v1/<table>?on_conflict=<slug for ap_clients and ap_master_products, session_id for ap_audit_sessions> with Prefer: resolution=merge-duplicates,return=minimal. Restore ap_clients AND ap_audit_sessions: the session-table copy overwrites the client copy at load, so restoring only one lets the other win. ap_profiles and ap_memberships are written only through the SQL Editor: restore them there, after the logins exist in Authentication. Verify with a GET — a PATCH/POST can return 204 while RLS blocks the write.',
+    restore:   'There is deliberately NO restore button in the app (r99): a bad restore is worse than no backup. To restore, upsert these rows back with a SECRET key (sb_secret_…, from a terminal — Supabase refuses a secret key sent from a browser) — POST /rest/v1/<table>?on_conflict=<slug for ap_clients and ap_master_products, session_id for ap_audit_sessions, count_id for ap_mobile_counts> with Prefer: resolution=merge-duplicates,return=minimal. Restore ap_clients AND ap_audit_sessions: the session-table copy overwrites the client copy at load, so restoring only one lets the other win. ap_profiles and ap_memberships are written only through the SQL Editor: restore them there, after the logins exist in Authentication. Verify with a GET — a PATCH/POST can return 204 while RLS blocks the write.',
   };
   const bundle = {
     _backup:      header,
@@ -18953,7 +19016,7 @@ function showSupabaseSetup() {
 // Build stamp — open DevTools console (F12) and check this matches the latest
 // deploy. If it shows an older value, you're on a cached version: hard-refresh
 // with Ctrl+Shift+R (Cmd+Shift+R on Mac) to load the new build.
-const APP_VERSION = '2026-06-10-r104';
+const APP_VERSION = '2026-06-10-r105';
 console.log('%c[AuditPro] build ' + APP_VERSION, 'color:#c8f064;font-weight:700;');
 DB.init();
 renderOverview();

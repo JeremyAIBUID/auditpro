@@ -5,7 +5,7 @@
 <meta charset="UTF-8">
 <script>
 // Force reload if cached version is old
-const APP_VERSION = '3.8-2026-06-10-r104';
+const APP_VERSION = '3.8-2026-06-10-r105';
 if(localStorage.getItem('ap_version') !== APP_VERSION) {
   localStorage.setItem('ap_version', APP_VERSION);
   if(performance.navigation?.type !== 1) location.reload(true);
@@ -998,7 +998,36 @@ let session = {
   code: 'AP-4821',
   client: 'The Harbour Bar',
   counts: {}, // {areaName: [{name, cat, qty, unit, method}]}
+  countId: null, // r105 — this count's own identity (see newCountId)
 };
+
+// ─── r105 — COUNT IDENTITY ───────────────────────
+// The session code (AP-1000 … AP-9999) is what a person types on the desktop. It is NOT an identity:
+// codes are drawn from 9,000, and the phone keeps one per venue until Reset. On 9 Dec 2026 a later
+// count was synced under AP-3128, and r104's re-sync (a PATCH matched on code + venue) rewrote the
+// 21 Aug count's row. So every count now carries its own count_id, a random UUID made when the count
+// starts and kept, beside its code, until Reset. pushCountToSupabase updates ONLY the row holding this
+// count_id; a code held by any other count (an older one, another phone's) is never touched.
+const COUNT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function validCountId(v) { return typeof v === 'string' && COUNT_ID_RE.test(v); }
+function newCountId() {
+  const c = (typeof crypto !== 'undefined') ? crypto : null;
+  if(c && typeof c.randomUUID === 'function') return c.randomUUID();
+  // iOS before 15.4 has no randomUUID; getRandomValues has been there for years.
+  const b = new Uint8Array(16);
+  if(c && typeof c.getRandomValues === 'function') c.getRandomValues(b);
+  else for(let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+  b[6] = (b[6] & 0x0f) | 0x40;   // version 4
+  b[8] = (b[8] & 0x3f) | 0x80;   // variant
+  const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+}
+// A NEW count: a new code AND a new identity, always together. The venue-start paths call this
+// before loadFromStorage, which then puts back the saved count's own code and count_id, if there is one.
+function startNewCount() {
+  session.code    = 'AP-' + Math.floor(1000 + Math.random() * 9000);
+  session.countId = newCountId();
+}
 
 // ─── PERSISTENCE ─────────────────────────────────
 const STORAGE_KEY = 'auditpro_mobile_v1';
@@ -1014,6 +1043,7 @@ function saveToStorage() {
     const data = {
       session: { 
         code: session.code, 
+        countId: session.countId,   // r105 — kept beside the code it belongs to
         client: session.client, 
         clientId: session.clientId, 
         counts: session.counts 
@@ -1034,6 +1064,10 @@ function loadFromStorage() {
     if(data.session) {
       if(data.session.counts) session.counts = data.session.counts;
       if(data.session.code)   session.code   = data.session.code;
+      // r105 — a count saved by an older build has no count_id: it keeps the NEW one the caller just
+      // made (startNewCount). Its first sync then cannot prove which server row is its own, so a code
+      // already on the server is left alone and the count is synced under a fresh code.
+      if(validCountId(data.session.countId)) session.countId = data.session.countId;
     }
     if(data.extraProducts?.length) {
       data.extraProducts.forEach(p => {
@@ -1050,7 +1084,9 @@ function loadFromStorage() {
         //     from a venue counted earlier in this session — PRODUCTS is never cleared on a
         //     venue switch). That is not a catalogue shadow and must NOT raise an alarm, or
         //     the warning stops meaning anything.
-        if(PRODUCTS[idx]._fromDB) {
+        // r105 FIX 5 — and only when the two describe DIFFERENT vessels (sameVessel). A product this
+        // phone made and saved to the catalogue is the same product under the same name: no clash.
+        if(PRODUCTS[idx]._fromDB && !sameVessel(p, PRODUCTS[idx])) {
           noteNameCollision(pname, 'The catalogue version is in use; the phone copy was not loaded.');
         }
       });
@@ -1202,7 +1238,7 @@ function startFromDropdown() {
   session.client   = v.name;
   session.clientId = v.slug;
   session.counts   = {};
-  session.code     = 'AP-' + Math.floor(1000 + Math.random() * 9000);
+  startNewCount();   // r105 — new code + new count_id, unless this venue has a saved count (below)
   loadFromStorage();
   connectSession();
 }
@@ -1221,7 +1257,7 @@ function selectVenueAndStart(venueKey) {
   
   // Reset counts before loading — ensures no crossover from previous venue
   session.counts = {};
-  session.code   = 'AP-' + Math.floor(1000 + Math.random() * 9000);
+  startNewCount();   // r105 — new code + new count_id, unless this venue has a saved count
   
   // Now load this venue's saved count
   loadFromStorage();
@@ -1299,7 +1335,7 @@ async function loadProductsFromSupabase() {
     if(session.clientId !== slug) return false;
 
     const prods = Array.isArray(res.rows[0].products) ? res.rows[0].products : [];
-    let added = 0, replaced = 0;
+    let added = 0, replaced = 0, adopted = 0;
     prods.forEach(p => {
       const name = p.n || p.name;
       if(!name) return;
@@ -1334,11 +1370,20 @@ async function loadProductsFromSupabase() {
       // catalogue contains the name, which is the entire discriminator — a local product
       // the catalogue does NOT know is never visited by this loop and is left alone.
       if(PRODUCTS[idx]._userAdded && !PRODUCTS[idx]._fromDB) {
+        // r105 FIX 5 — the FALSE ALARM. A product made on this phone and SAVED to the catalogue
+        // (pushProductToSupabase 'create' succeeded) stays in the phone's storage marked _userAdded,
+        // so on the next load it landed here and was reported as clashing WITH ITSELF. The warning is
+        // about a count measured against the wrong vessel, so it is raised only when the two rows
+        // describe different vessels; the same vessel is the same product, and is adopted silently.
+        const same = sameVessel(PRODUCTS[idx], row);
         // IN PLACE, so the array positions the r71/r90 index dispatch renders against stay
         // stable, and so nothing holding a position mid-render is shifted underneath it.
         PRODUCTS[idx] = row;
-        replaced++;
-        noteNameCollision(name, 'The catalogue version replaced the phone-created one.');
+        if(same) { adopted++; }
+        else {
+          replaced++;
+          noteNameCollision(name, 'The catalogue version replaced the phone-created one.');
+        }
       }
       // Otherwise it is a _fromDB row already loaded (a reconnect re-runs this) — leave it.
     });
@@ -1348,7 +1393,7 @@ async function loadProductsFromSupabase() {
     // what actually drops the redundant local copy out of localStorage. Without it the
     // stale entry would be reloaded and re-reported on every future connect; with it the
     // warning clears itself once the phone has seen the catalogue.
-    if(added > 0 || replaced > 0) {
+    if(added > 0 || replaced > 0 || adopted > 0) {   // r105 — an adopted copy is dropped from storage too
       saveToStorage();
     }
     paintCollisionBanner();
@@ -1573,7 +1618,7 @@ function switchMobileVenueAt(idx) {
   session.clientId = v.slug;
   // Reset counts then load this venue's saved count
   session.counts = {};
-  session.code   = 'AP-' + Math.floor(1000 + Math.random() * 9000);
+  startNewCount();   // r105 — new code + new count_id, unless this venue has a saved count
   loadFromStorage();
   // Update UI
   document.getElementById('area-client-name').textContent = v.name;
@@ -2526,6 +2571,33 @@ function noteNameCollision(name, resolution) {
     + 'catalogue name "' + name + '". ' + resolution);
 }
 
+// r105 FIX 5 — do a phone row and a catalogue row describe the SAME VESSEL? Exact equality of the
+// three numbers a count is measured against: the volume (unitVol, else vol, else 750 — the same
+// default the catalogue row is built with in loadProductsFromSupabase), the empty weight (tareG) and
+// the full weight (fullG). A weighed line stores gross − the phone row's tareG, and the desktop values
+// it against the catalogue row's volume, so when all three match, no line counted against the phone
+// row can be wrong — r90's warning has nothing to warn about. Any difference (the Penguins 5 L keg vs
+// the catalogue's 700 ml bottle; a tare corrected on the desktop since) is still a clash.
+// Not compared, deliberately: caseSize (the desktop expands a Cases line with its own; a phone row
+// without one cannot even count Cases), density (the desktop uses master density), name and category.
+// r105 FIX 5 — the clashes that matter at sync time: those whose product has at least one line in
+// THIS count, matched on the same key noteNameCollision files a clash under (trimmed, case-folded).
+function countedCollisions() {
+  const inCount = new Set();
+  Object.values(session.counts || {}).forEach(rows => (rows || []).forEach(r => {
+    inCount.add(String((r && r.name) || '').trim().toLowerCase());
+  }));
+  return _nameCollisions.filter(c => inCount.has(c.key));
+}
+
+function vesselOf(p) {
+  return [Number(p && (p.unitVol || p.vol)) || 750, Number(p && p.tareG) || 0, Number(p && p.fullG) || 0];
+}
+function sameVessel(a, b) {
+  const x = vesselOf(a), y = vesselOf(b);
+  return x[0] === y[0] && x[1] === y[1] && x[2] === y[2];
+}
+
 // Minimal HTML escape. The banner interpolates PRODUCT NAMES, which come from the venue
 // catalogue and from the phone's own add-product form, so they are not trusted markup.
 // (paintLinkBanner sidesteps this by using textContent; this banner needs a list, so it
@@ -2927,6 +2999,9 @@ async function syncWithCode(code) {
   if(!code || code.length < 4) { toast('Enter a valid code e.g. AP-4821'); return; }
   code = code.toUpperCase().trim();
   // Update session code and push to Supabase
+  // r105 — the code this count had before, put back if another count already holds the typed one
+  // (the refusal says "use the code this phone shows", so the phone must show its own again).
+  const prevCode = session.code;
   session.code = code;
   document.getElementById('sync-code-val').textContent       = code;
   // r104 — #export-code-display does not exist, so this line threw and the count was never sent.
@@ -2942,8 +3017,15 @@ async function syncWithCode(code) {
   // count already holds it, the push refuses and says so. The toast reports what happened; it used to
   // say "synced" whatever the push did.
   const r = await pushCountToSupabase(csv, { renewCode: false });
-  if(r && r.ok) toast('✓ Count synced with code ' + code, true);
-  else          toast('Not synced — see the message on this screen');
+  if(r && r.ok) { toast('✓ Count synced with code ' + code, true); return; }
+  if(r && r.reason === 'code_taken') {
+    session.code = prevCode;
+    saveToStorage();
+    ['sync-code-val', 'session-code-display', 'export-code-display'].forEach(id => {
+      const el = document.getElementById(id); if(el) el.textContent = prevCode;
+    });
+  }
+  toast('Not synced — see the message on this screen');
 }
 let _fieldScanStream = null;
 let _fieldScanInterval = null;
@@ -4562,18 +4644,29 @@ async function acceptAndSync() {
   // without being told which products were shadowed and that weighed lines for them are
   // suspect. Deliberately NOT a refusal: r89's refusals sit above WRITES that create bad
   // data, and this write does not create any; it is the acknowledgement of a fact.
-  if(_nameCollisions.length) {
-    const names = _nameCollisions.map(c => '  • ' + c.name).join('\n');
-    const many  = _nameCollisions.length > 1;
+  // r105 FIX 5 — asked ONLY for a clashing product this count actually contains: a clash with a
+  // product nobody counted cannot have put a wrong line into it (the banner still reports every clash).
+  // And the two buttons are spelled out, because a browser box only offers OK and Cancel: on 9 Dec the
+  // first sync stopped on this box over a Kirin product, read as a refusal.
+  const counted = countedCollisions();
+  if(counted.length) {
+    const names = counted.map(c => '  • ' + c.name).join('\n');
+    const many  = counted.length > 1;
     if(!confirm(
-      _nameCollisions.length + ' product' + (many ? 's were' : ' was') + ' created on a phone '
-      + 'under a name the venue catalogue already uses:\n\n' + names + '\n\n'
-      + 'The catalogue version is the one in use now. Any count you already took for '
-      + (many ? 'these' : 'this') + ' may have been measured against the wrong size — a '
-      + 'WEIGHED line is wrong by the ratio of the two sizes (a 5 L keg read against a '
-      + '700 ml bottle overstates by 7x).\n\n'
-      + 'Re-count ' + (many ? 'them' : 'it') + ' before syncing, or press OK to sync anyway.'
-    )) return;
+      'CHECK BEFORE SYNCING\n\n'
+      + 'This count includes ' + (many ? counted.length + ' products that were' : 'a product that was')
+      + ' created on a phone with a DIFFERENT size under a name the venue catalogue already uses:\n\n'
+      + names + '\n\n'
+      + 'The catalogue version is the one in use now. A line counted against the phone version may '
+      + 'have been measured against the wrong size: a WEIGHED line is wrong by the ratio of the two '
+      + 'sizes (a 5 L keg read against a 700 ml bottle overstates by 7x).\n\n'
+      + 'OK = sync anyway, as counted.\n'
+      + 'Cancel = do NOT sync now. Nothing is sent and the count stays on this phone; '
+      + 're-count ' + (many ? 'those lines' : 'that line') + ', then sync.'
+    )) {
+      toast('Not synced — the count is still on this phone');
+      return;
+    }
   }
   const areas  = Object.keys(session.counts).filter(a=>session.counts[a].length>0);
   const lines  = areas.reduce((s,a)=>s+session.counts[a].length,0);
@@ -4614,19 +4707,25 @@ async function acceptAndSync() {
   else                    toast('Not synced — the count is safe on this phone; see the message');
 }
 
-// r104 FIX 5 — the count carries its VENUE (client_slug, the server's slug) and is written so that it
-// can never silently leave a duplicate or touch another venue's count. r101 sent DELETE ?code=X and
-// then POST, unchecked: the DELETE removed ANY venue's count holding that code, and if the POST then
-// failed, the count was gone from the server with "Sync failed" as the only trace.
-//   1. a plain INSERT (no on_conflict — UNIQUE (code) stays exactly as B1 left it). A new code lands.
-//   2. the code already exists (409, 23505) → a PATCH filtered on code AND this venue's client_slug, so
-//      it can only ever update THIS venue's own earlier sync of the count (a re-sync after an edit).
-//   3. that PATCH changed no row → the code belongs to ANOTHER venue's count, or to an untagged one
-//      from an older phone. It is left untouched. A phone-made code is replaced by a new one and the
-//      count is inserted under it (opts.renewCode); a code typed from the desktop is refused instead.
-// Every write asks for its row back (return=representation), and zero rows is a failure. Nothing is
-// ever deleted. Signed out → refused here, nothing sent, the count kept; Download CSV still works.
-// Returns { ok, reason, code }.
+// r105 — the count is written by its IDENTITY (count_id), never by its code. r104 updated "the row with
+// this code at this venue", so a later count that reused a code rewrote the earlier count's row (AP-3128,
+// 9 Dec 2026). r101 was worse: DELETE ?code=X then POST, so ANY venue's count holding the code was
+// removed. The count still carries its VENUE (client_slug, the server's slug, r104).
+//   1. a plain INSERT carrying count_id (no on_conflict). A count under a free code lands as a new row.
+//   2. a duplicate key (409, 23505): the code, or this count_id, is already on the server. A PATCH
+//      filtered on THIS count_id AND this venue settles which. One row back = it was this count's own
+//      earlier sync, now updated (a re-sync after an edit; it also moves the row to a code the desktop
+//      typed). Zero rows = the code belongs to ANOTHER count: an older count on this phone, another
+//      phone's, another venue's. That row is never touched. A phone-made code is replaced by a fresh
+//      one and the count inserted under it (opts.renewCode); a code typed from the desktop is refused.
+//   3. that PATCH itself hits a duplicate: this count's row exists, but the code it asks for is another
+//      count's. Handled exactly as zero rows in 2.
+// Never filtered on code alone, never on_conflict, never DELETE. Every write asks for its row back
+// (return=representation), and zero rows is a failure. The count_id is saved on the phone BEFORE
+// anything is sent, so the id on the server is always the one this phone keeps. Signed out → refused
+// here, nothing sent, the count kept; Download CSV still works. A server without the r105 column
+// (sql/r105-count-id.sql not run yet) → refused with that reason, nothing written.
+// Returns { ok, reason, code, resynced }.
 async function pushCountToSupabase(csv, opts) {
   const o = opts || {};
   const statusEl = document.getElementById('sync-status-row');
@@ -4655,41 +4754,63 @@ async function pushCountToSupabase(csv, opts) {
     show('Not synced — no venue is selected, so the count cannot be tagged with one. Download CSV below still works.', RED);
     return { ok: false, reason: 'noslug', code: session.code };
   }
+  // r105 — this count's identity, made when the count started. A count restored from an older build
+  // has none and gets one here. Saved before anything is sent.
+  if(!validCountId(session.countId)) session.countId = newCountId();
+  saveToStorage();
+  const countId = session.countId;
   const lines = Object.values(session.counts).flat().length;
   const W = { 'Content-Type': 'application/json', 'Prefer': 'return=representation' };
+  const isDupe = res => res.reason === 'http' && res.status === 409 && /23505|duplicate key/i.test(writeFailDetail(res));
+  // The server does not have the r105 column yet. PostgREST answers 400 PGRST204 for a body column it
+  // does not know, and 400 42703 for a filter on one.
+  const noColumn = res => res.reason === 'http' && res.status === 400
+    && /PGRST204|42703/.test(writeFailDetail(res)) && /count_id/.test(writeFailDetail(res));
+  const notReady = () => {
+    show('Not synced — the server is missing this build’s update (sql/r105-count-id.sql has not been run). '
+      + 'Nothing was written. The count is safe on this phone; Download CSV below still works.', RED);
+    toast('Not synced — see the message on this screen');
+    console.error('[AuditPro] r105 — ap_mobile_counts has no count_id column: run sql/r105-count-id.sql');
+    return { ok: false, reason: 'notready', code: session.code };
+  };
   let code = session.code, body = csv, renewed = null;
 
   for(let attempt = 0; attempt < 4; attempt++) {
     const created_at = new Date().toISOString();
-    const ins = await sbRequest('ap_mobile_counts?select=code', {
+    const ins = await sbRequest('ap_mobile_counts?select=code,count_id', {
       method: 'POST', headers: W,
-      body: JSON.stringify({ code, client: session.client || '', client_slug: slug, csv_data: body, created_at, lines }),
+      body: JSON.stringify({ code, count_id: countId, client: session.client || '', client_slug: slug, csv_data: body, created_at, lines }),
     }, { write: true });
-    let done = ins.ok;
+    let done = ins.ok, resynced = false;
     if(!done) {
-      const dupe = ins.reason === 'http' && ins.status === 409 && /23505|duplicate key/i.test(writeFailDetail(ins));
-      if(!dupe) {
-        // A 409 that is NOT a duplicate code is the venue foreign key (B1): the venue is gone.
+      if(noColumn(ins)) return notReady();
+      if(!isDupe(ins)) {
+        // A 409 that is NOT a duplicate key is the venue foreign key (B1): the venue is gone.
         if(ins.reason === 'http' && ins.status === 409 && /23503|foreign key/i.test(writeFailDetail(ins))) {
           show('Not synced — ' + (session.client || slug) + ' no longer exists on the server. The count is safe on this phone; Download CSV below still works.', RED);
           return { ok: false, reason: 'novenue', code };
         }
         return failed(ins);
       }
-      const upd = await sbRequest('ap_mobile_counts?code=eq.' + encodeURIComponent(code)
-        + '&client_slug=eq.' + encodeURIComponent(slug) + '&select=code', {
+      // Is it THIS count's own earlier sync? Asked by count_id + venue, never by code.
+      const upd = await sbRequest('ap_mobile_counts?count_id=eq.' + encodeURIComponent(countId)
+        + '&client_slug=eq.' + encodeURIComponent(slug) + '&select=code,count_id', {
         method: 'PATCH', headers: W,
-        body: JSON.stringify({ client: session.client || '', csv_data: body, created_at, lines }),
+        body: JSON.stringify({ code, client: session.client || '', csv_data: body, created_at, lines }),
       }, { write: true });
-      done = upd.ok;
-      if(!done && upd.reason !== 'norows') return failed(upd, 'updating ' + code);
+      if(upd.ok) { done = true; resynced = true; }
+      else if(noColumn(upd)) return notReady();
+      else if(upd.reason !== 'norows' && !isDupe(upd)) return failed(upd, 'updating ' + code);
+      // Otherwise the code belongs to another count: no row here holds this count_id ('norows'), or
+      // this count's row does but the code is taken (a duplicate).
     }
     if(done) {
       paintCode(code);
-      show('✓ Synced to cloud — enter code ' + code + ' on desktop'
+      show((resynced ? '✓ Re-synced — this count’s earlier sync was updated' : '✓ Synced to cloud')
+        + ' — enter code ' + code + ' on desktop'
         + (renewed ? ' (a NEW code: ' + renewed + ' already belonged to another count, which was not touched)' : ''));
       toast('✓ Count synced to cloud · ' + code, true);
-      return { ok: true, reason: 'ok', code };
+      return { ok: true, reason: 'ok', code, resynced };
     }
     // The code belongs to another count. Never touch it.
     if(!o.renewCode) {
@@ -4702,7 +4823,7 @@ async function pushCountToSupabase(csv, opts) {
     session.code = code;
     saveToStorage();
     body = countCSV(code);
-    console.warn('[AuditPro] r104 — code ' + renewed + ' belongs to another count; syncing under ' + code);
+    console.warn('[AuditPro] r105 — code ' + renewed + ' belongs to another count; syncing under ' + code);
   }
   show('Not synced — no free session code was found after several tries. Download CSV below still works.', RED);
   return { ok: false, reason: 'code_taken', code };
@@ -4711,7 +4832,7 @@ async function pushCountToSupabase(csv, opts) {
 // r104 — the count CSV for a given code, for the one place that needs it rebuilt: a phone-made code
 // replaced because another count already held it. Byte-identical to the template acceptAndSync,
 // syncWithCode and downloadCSV each still build inline (the r104 harness compares them) — the CSV
-// format is unchanged.
+// format is unchanged. (r105: still unchanged — the count_id travels in its own column, never in the CSV.)
 function countCSV(code) {
   const areas = Object.keys(session.counts).filter(a=>session.counts[a].length>0);
   let csv = `Client,${session.client}\nClientId,${session.clientId||''}\nSessionCode,${code}\n\nProduct,Category,Area,Quantity,Unit,Method\n`;
@@ -4783,11 +4904,12 @@ function editReviewItem(area, idx) {
 }
 
 function resetForNextAudit() {
-  if(!confirm('Reset all counts for next audit?\n\nThis will clear all counted items. Make sure the count has been synced to desktop first.')) return;
+  if(!confirm('Reset all counts for next audit?\n\nThis will clear all counted items. Make sure the count has been synced to desktop first.\n\nThe next count gets a new code. The count already synced stays on the server, untouched.')) return;
   // Clear all counts
   session.counts = {};
-  // Generate new session code
-  session.code = 'AP-' + Math.floor(1000 + Math.random() * 9000);
+  // r105 — a NEW count: a new session code AND a new count_id, so nothing this count syncs can ever
+  // land on the row of the count before it.
+  startNewCount();
   // Clear localStorage
   clearStorage();
   // Reset UI

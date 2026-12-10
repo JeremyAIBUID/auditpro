@@ -9,7 +9,7 @@ apps with Supabase persistence. No framework, no build step — pure vanilla JS.
 
 **Build history:** the full per-build write-ups (r79–r100 — rationale, live measurements, harness results, deliberately-deferred items) are in `docs/build-history.md`, which is NOT auto-loaded; read the relevant section before changing that area.
 
-**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1, B2 and B3a done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) was pushed and live 30 Nov, and "B3A Test" is deleted (verified live 30 Nov: nothing left behind). B3b = r104 (phone sign-in, venue-tagged counts, plus the desktop delete-label fix) was pushed and live 30 Nov, and Jeremy's live checks passed 9 Dec, confirmed on the server (AP-3128 rewritten 9 Dec, tagged `c_1775024388916`). The check found that a re-sync under an old code overwrites that code's earlier count (see "Mobile → Desktop handoff"); no fix is built yet. B4 (Worker enforce) is written and harness-tested 9 Dec, committed, NOT deployed: Jeremy deploys it with `AUTH_MODE` still `report`, then switches it to `enforce` (steps and one-step rollback in `docs/auth-design.md` §7). Next: deploy B4, then B5.4's prerequisites (every phone on r104, then remove the desktop's `IS NULL` import fallback).**
+**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1, B2 and B3a done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) was pushed and live 30 Nov, and "B3A Test" is deleted (verified live 30 Nov: nothing left behind). B3b = r104 (phone sign-in, venue-tagged counts, plus the desktop delete-label fix) was pushed and live 30 Nov, and Jeremy's live checks passed 9 Dec, confirmed on the server (AP-3128 rewritten 9 Dec, tagged `c_1775024388916`). The check found that a re-sync under an old code overwrites that code's earlier count (see "Mobile → Desktop handoff"). **r105 (count identity, not a B step) fixes it: written and harness-tested 10 Dec, committed, NOT pushed, and its SQL (`sql/r105-count-id.sql`) NOT run. The SQL runs FIRST, then r105 is pushed.** r105 also removes the desktop's `IS NULL` import fallback (B5.4 prerequisite 2). B4 (Worker enforce) is written and harness-tested 9 Dec, committed, NOT deployed: Jeremy deploys it with `AUTH_MODE` still `report`, then switches it to `enforce` (steps and one-step rollback in `docs/auth-design.md` §7). Next: r105's SQL, then push r105; deploy B4; then B5.4 (every phone in use on r105 first).**
 
 ---
 
@@ -68,8 +68,8 @@ the two stamps are usually different and that is correct — not a bug to "fix".
 
 | File | `APP_VERSION` | Location |
 |------|---------------|----------|
-| `index.html` | `2026-06-10-r104` | `index.html:18956` |
-| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r104` | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r102 and r103 were desktop-only; **r104 touched both**: the phone's sign-in, and the desktop's one-line delete-label fix) |
+| `index.html` | `2026-06-10-r105` | `index.html:19019` |
+| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r105` | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r102 and r103 were desktop-only; **r104 and r105 touched both**) |
 
 - **Bump `APP_VERSION` on EVERY build** — it is the only way to confirm a deploy landed.
   Desktop logs it on load (`[AuditPro] build …`); mobile compares it against
@@ -167,6 +167,7 @@ that, instead of piping a heredoc, whenever the content contains backslash escap
 | `docs/build-history.md` | the full per-build write-ups — not auto-loaded |
 | `docs/auth-design.md` | the agreed auth design (roles, helpers, B5 policies, B0–B6 plan) — not auto-loaded, and the authority |
 | `sql/b1-foundation.sql`, `b1-verify.sql`, `b1-rollback.sql`, `baseline-2026-11-24.json` | B1 auth foundation. **Applied live and verified 24 Nov 2026** (as committed in `a73dc67`): foundation returned "B1 foundation applied" (1 owner, 2 counts tagged, 0 untagged), `b1-verify.sql` all 30 checks ok, and r101 desktop load + phone sync + import-by-code confirmed working afterwards. The superseded `e1b4b70` draft was never run. Do NOT run `b1-foundation.sql` again (its guard refuses anyway); re-check the live state with the read-only `b1-verify.sql`. Run `b1-rollback.sql` only to deliberately undo B1, and only before anything (a B5 policy) depends on it. |
+| `sql/r105-count-id.sql`, `r105-verify.sql`, `r105-rollback.sql` | r105: adds `ap_mobile_counts.count_id` (`uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE`; each existing row gets its own id; `UNIQUE (code)` stays). **NOT run yet (10 Dec 2026).** It must run BEFORE r105 is pushed: the r104 apps work the same before and after it (the DEFAULT gives an r104 insert an id), but an r105 phone on a server without the column refuses to sync (naming the SQL, writing nothing). Its guard refuses a second run. Check with the read-only `r105-verify.sql` (14 checks). Rollback: revert the apps to r104 FIRST, then `r105-rollback.sql`. |
 | `icon-512.png`, `README.md` | as named |
 
 ---
@@ -244,7 +245,7 @@ Each exists because skipping it once shipped a defect or a false claim.
 | `ap_clients` | All venue data | `slug` (PK), `data` (JSONB) |
 | `ap_master_products` | Shared product catalogue (density source of truth) | `slug` (PK), `data` (JSONB) |
 | `ap_audit_sessions` | Audit periods, one row per session | `session_id` (PK), `client_slug`, `data` (JSONB) |
-| `ap_mobile_counts` | Mobile → desktop count handoff | `code`, `client`, `csv_data` |
+| `ap_mobile_counts` | Mobile → desktop count handoff | `code` (unique), `count_id` (r105: uuid, unique, the count's identity), `client_slug`, `client`, `csv_data`, `lines` |
 | `ap_batches` | Cocktail batches | `id`, `data` (JSONB) |
 | `ap_products` | **legacy/unused** — appears only in the bootstrap SQL string, holds no live data |
 
@@ -340,7 +341,7 @@ All test periods/counts were **wiped on 2026-07-24** (client JSON + `ap_audit_se
 ### Mobile (`mobile.html` = `mobile2.html`)
 - Separate single-file PWA, 3 `<script>` blocks since r104 (the version check, supabase-js for sign-in, the app)
 - **Signs in once per device (r104)** — see "Sign-in on the phone (r104 / B3b)". Counting never needs a login or signal.
-- State: `let session = { code, client, clientId, counts: {} }`, persisted per venue to
+- State: `let session = { code, countId, client, clientId, counts: {} }` (`countId`: r105), persisted per venue to
   `localStorage['auditpro_mobile_v1_<clientId>']` (`venueStorageKey`; `clientId` is the server slug)
 - Counts are keyed by **area**; every capture pushes its **own line**
   (`{ name, cat, qty, unit, method }`) so each can be re-checked or removed individually.
@@ -352,21 +353,33 @@ All test periods/counts were **wiped on 2026-07-24** (client JSON + `ap_audit_se
 
 ### Mobile → Desktop handoff
 Mobile `acceptAndSync()` builds a CSV and pushes it to `ap_mobile_counts` under a session code
-(`AP-####`); desktop `importByCode()` fetches it (r102: only this venue's or untagged counts) and
-stages the rows. **Since r104 every count carries `client_slug`** (the server slug). The write is a
-plain INSERT. If the code is taken, it becomes a PATCH filtered on code **and** this venue's slug. If
-that changes no row, the code belongs to another count: a phone-made code is replaced by a new one,
-and a code typed from the desktop is refused. Nothing is ever deleted (r101 deleted any venue's
-count holding the code, then posted). Desktop Reject only clears the staged rows; the server row
-stays.
+(`AP-####`); desktop `importByCode()` fetches it (r105: only THIS venue's counts) and stages the rows.
+**Since r104 every count carries `client_slug`** (the server slug). Nothing is ever deleted (r101
+deleted any venue's count holding the code, then posted). Desktop Reject only clears the staged rows;
+the server row stays.
 
-**Known defect (found live 9 Dec 2026, not fixed yet): a reused code overwrites an older count.**
-- The phone keeps its session code per venue until **Reset for next audit**.
-- A later count synced under that code hits the duplicate, and the same-venue PATCH rewrites the
-  earlier row. On 9 Dec a 1-line test replaced AP-3128's 78-line 21 Aug count, already imported
-  into period seq 1.
-- The desktop's re-import of a known code also replaces that code's `importedCounts` record.
-- Details: `docs/auth-design.md` §4.
+**The code is what a person types; `count_id` is the count's identity (r105).** A write is never
+filtered on code alone.
+- The phone gives every count a `count_id` (a uuid, `newCountId`) when it starts (`startNewCount`:
+  new code + new id), saved beside the code (`session.countId`) until **Reset for next audit**, which
+  starts a new code AND a new id. A count saved by r104 has no id; it gets a new one, so its first
+  sync cannot claim the old code's row.
+- `pushCountToSupabase`: INSERT with `count_id`. On a duplicate (409 / 23505), a PATCH filtered on
+  **`count_id` + this venue's slug**. One row back = this count's own earlier sync, updated. Zero
+  rows, or a duplicate on the PATCH = the code belongs to ANOTHER count (an older one, or another
+  phone's): it is never touched, a phone-made code is replaced by a fresh one shown on screen, and a
+  code typed from the desktop (`syncWithCode`) is refused and the phone's own code restored.
+- A server without the column (r105's SQL not run) answers PGRST204 / 42703 → `'notready'`: nothing
+  written, the SQL named, the count kept.
+- **Fixed by r105:** until then (found live 9 Dec 2026) a reused code overwrote the older count: a
+  1-line test replaced AP-3128's 78-line 21 Aug count, already imported into period seq 1, and the
+  desktop's re-import replaced that code's `importedCounts` record. The August CSV is gone; its figures
+  are period seq 1's closing. An r104 phone can still do this until it reloads onto r105.
+- **Desktop import history (r105):** `markCountImported` APPENDS `{ code, at, lines, countId,
+  syncedAt }`, never replaces. A code or `count_id` imported before (`priorCountImports`) is imported
+  again only after a confirm (`reimportConfirmText`) naming each earlier import (when, lines, same or a
+  DIFFERENT count) and what the server holds now. Cancel changes nothing.
+- Details: `docs/auth-design.md` §4, `docs/build-history.md` (r105).
 
 ```
 Client,<venue>
@@ -625,7 +638,8 @@ exactly like an empty account.
   `_venueLoad`, shown persistently by `renderStatusBanners`. "Connected" is said only after the
   products are in.
 - **Backup** (Finalise audit → `⬇ Download backup`, and automatically after every rollover): the
-  four tables `dbLoadAll` reads **plus `ap_profiles` and `ap_memberships` (r102, schema 2)**, read
+  four tables `dbLoadAll` reads **plus `ap_profiles` and `ap_memberships` (r102, schema 2)** **and
+  `ap_mobile_counts` (r105, schema 3: the only copy of a count as counted)**, read
   FRESH through `DB.getResult` — only `'ok'` accepted, an empty table is clean, any failing table
   refuses the whole export. **BOTH session stores.** **OWNER-ONLY since r102:** `runBackupExport`
   calls `authCheckOwner()` before reading a single table; anything but `is_owner === true` refuses
@@ -705,19 +719,18 @@ until B5, and the Worker only logs until B4. The phone got the same in B3b (r104
     venue, the app goes to All clients.
   - **It deletes the `ap_clients` row ONLY.** `ap_memberships` rows cascade. **Left behind:** the
     `ap_audit_sessions` rows (no foreign key; `dbLoadAll` never attaches them to anything, but
-    backups carry them); the `ap_mobile_counts` rows (`client_slug` cleared to NULL, so the r102
-    `IS NULL` import fallback lets any venue import them by code until B3b); and the Storage PDFs
+    backups carry them); the `ap_mobile_counts` rows (`client_slug` cleared to NULL; since r105
+    removed the `IS NULL` import fallback, no venue can import them, and backups carry them); and the Storage PDFs
     under `Invoices/<slug>/`. Details: `docs/auth-design.md` §6 note 7.
 - **Client info for a venue with no `info`** (every venue `addClient` makes) now says so. Until r103,
   `renderClientInfo` returned without clearing, so the page kept the PREVIOUS venue's contacts and
   site codes. `toggleClientInfoEdit` still does nothing for such a venue; there is no way to add
   site info to a new venue yet.
-- **`importByCode`** filters `code` AND `(client_slug = active venue OR client_slug IS NULL)`, newest
-  first, one row, and checks the answer (`importByCodeFailText`). **The `IS NULL` half is a FALLBACK
-  for the r101 phone, which does not tag its counts.** r104 tags every count, but the fallback STAYS
-  until **every phone is on r104**: removing it is a B5.4 prerequisite (`docs/auth-design.md` §4).
-  The code comment above it still says "REMOVE … in B3b (r103)"; r104 deliberately left the desktop
-  untouched beyond the label, so fix that comment in the build that removes the fallback.
+- **`importByCode`** filters `code` AND `client_slug = active venue`, newest first, one row, and
+  checks the answer (`importByCodeFailText`). **r105 removed the `client_slug IS NULL` fallback**
+  (B5.4 prerequisite 2; the live table held no untagged count, read 10 Dec 2026). An untagged count
+  (an r101 phone's, or one left by a deleted venue) now answers "not found" in every venue. A count
+  imported before is asked about first (see "Mobile → Desktop handoff").
 - **One `clientSlug()`** (`'c_' + id`, else `'c_' + name…`). A second definition (no `c_`) sat at
   the upload helpers and never ran; deleted in r102. Proven: it reproduces every live slug, the
   deleted one reproduces none.
@@ -799,6 +812,18 @@ checks passed 9 Dec 2026, and the server showed the synced count, tagged (`docs/
   got wiped before r73).
 - For new mobile UI that needs a product picker, **reuse `searchProducts()`'s row renderer**
   rather than building a parallel list.
+
+### Phone-made product vs catalogue name clash (r90 → r105)
+A product made on the phone (`_userAdded`, kept in the phone's storage) can share its NAME with a
+catalogue product. On load the catalogue row wins, and `noteNameCollision` records the clash.
+`acceptAndSync` then asks before syncing, because the count's weighed lines were taken against the
+phone's vessel.
+- **r105:** the box is asked only for clashes this count actually contains (`countedCollisions`). It
+  says "OK = sync anyway, as counted" and "Cancel = do NOT sync now. Nothing is sent".
+- **r105:** only a DIFFERENT vessel counts as a clash (`sameVessel`: `unitVol || vol || 750`, `tareG`,
+  `fullG`, exact). A product the phone made AND saved to the catalogue (`saveMobileProduct` →
+  `pushProductToSupabase('create')`) used to clash with itself on the next load. Now the same vessel
+  is adopted silently, and the redundant local copy drops out of storage.
 
 ### Mobile add-product schema (r79)
 `saveMobileProduct()` writes a **full object**, so every field it emits must be user-entered or
@@ -1054,7 +1079,8 @@ enterSignedOut(reason) / authIsSignedOut() / refuseWriteSignedOut(what) / signed
 authCheckOwner() / ownerRefuseText(action, own) / showSignInScreen(note) / authSubmitSignIn(ev) / renderAuthStatus()
 
 // Mobile handoff / suppliers / sales
-importByCode() / importByCodeFailText(code, res) / markCountImported(code, lines) / rejectMobileCount() / renderMobileCounts()
+importByCode() / importByCodeFailText(code, res) / markCountImported(code, lines, record) / rejectMobileCount() / renderMobileCounts()
+priorCountImports(c, code, countId) / reimportConfirmText(c, code, record, prior)   // r105 — ask before a re-import; history appended
 renderSupplierList(q) / openSupplierDetail(name)
 confirmZeroSales() / confirmSalesImport(id) / buildSalesDepletion(c, sess, prodMap)
 ```
@@ -1083,7 +1109,9 @@ saveMobileProduct() / pushProductToSupabase(prod, intent)   // MINIMAL patch —
 loadVenuesFromSupabase()        // r104: the SERVER venue list (slug, name, colour) → window._venueList
 loadProductsFromSupabase()      // THIS venue's products + master density merge; r104: every outcome a state (_venueLoad)
 switchMobileVenueAt(idx)        // r104: the switcher, by list index — the slug is the server's
-acceptAndSync() / pushCountToSupabase(csv, { renewCode }) / countCSV(code)   // r104: tagged, never deletes
+acceptAndSync() / pushCountToSupabase(csv, { renewCode }) / countCSV(code)   // r104: tagged, never deletes; r105: by count_id
+startNewCount() / newCountId() / validCountId(v)   // r105 — every count's own identity (new code + new id)
+countedCollisions() / sameVessel(a, b) / vesselOf(p)   // r105 FIX 5 — the clash box only for counted products; same vessel = no clash
 saveToStorage() / resetForNextAudit() / updateCountUI() / editCountItem(idx)
 // Sign-in, the door, the states (r104 / B3b)
 authBoot() / authInitClient() / authFetch() / authSignedIn(s) / enterSignedOut(reason) / authSignOut()
@@ -1096,7 +1124,7 @@ netMarkOffline() / netMarkOnline() / netReconnected() / syncReasonText(res)
 
 ## Constants in the Desktop App
 ```javascript
-// Line refs re-grepped at r103. They drift on EVERY build — re-grep, never trust the number.
+// Line refs re-grepped at r105. They drift on EVERY build — re-grep, never trust the number.
 const PROD_SUBCATS            // index.html:6026 — { Spirits:[…], Beer:[…], … }
 const CAT_ORDER_PROD          // :6500 — ['Spirits','Beer','Wine','RTD','Soft drinks','Food','Cocktails','Other']
 const CAT_COLORS_PROD         // :6501 — { Spirits:{bg,text,icon}, … }
@@ -1113,13 +1141,13 @@ const ADJUSTMENT_REASONS      // :14656 — transfer_in/out, wastage, breakage, 
 const INV_CONFIDENT_KINDS     // :12749 — r88: ['code','barcode','exact']: green + collapsed
 const BULK_PRICE_SOURCE       // :6749 — 'bulk price edit' (r96 costHistory provenance)
 const BP_BLANK_MEANS_TEXT     // :6754 — the ONE 'a blank box is not $0.00' wording (r96)
-const BACKUP_SCHEMA_VERSION   // :18560 — export schema: 1 (r99) → 2 (r102: + ap_profiles, ap_memberships)
-const BACKUP_TABLES           // :18576 — the four tables dbLoadAll reads + the two auth tables (r102); per-table `order`
-const BACKUP_NOT_INCLUDED     // :18588 — stated exclusions: Storage PDFs, ap_mobile_counts, keys, Supabase Auth itself
+const BACKUP_SCHEMA_VERSION   // :18611 — export schema: 1 (r99) → 2 (r102: + ap_profiles, ap_memberships) → 3 (r105: + ap_mobile_counts)
+const BACKUP_TABLES           // :18633 — the four tables dbLoadAll reads + the two auth tables (r102) + ap_mobile_counts (r105); per-table `order`
+const BACKUP_NOT_INCLUDED     // :18646 — stated exclusions: Storage PDFs, ap_products, keys, Supabase Auth itself
 const INVOICE_UPLOAD_URL      // :13548 — r100: the Worker's /invoice-pdf route
 const INVOICE_UPLOAD_MAX_BYTES // :13551 — r100: 10 MB; MUST equal MAX_PDF_BYTES in the Worker
-const WORKER_URL              // :17544 — r102: the Worker root (the 4 AI call sites)
-const APP_VERSION             // :18956
+const WORKER_URL              // :17595 — r102: the Worker root (the 4 AI call sites)
+const APP_VERSION             // :19019
 ```
 
 ---
@@ -1176,8 +1204,10 @@ const APP_VERSION             // :18956
 
 ## Saturday Audit Workflow
 1. Mobile → sign in (r104; once per device, remembered) → connect to the venue → count all stock (no
-   signal needed) → **Accept & sync** with signal (note the code)
+   signal needed) → **Accept & sync** with signal (note the code; r105 may hand out a fresh one) →
+   once it is imported, **Reset for next audit** (r105: new code and new count id; the synced row stays)
 2. Desktop → sign in (r102; the login is remembered) → **Import by code** → rows stage into the open period
+   (r105: a code imported before is asked about first, and every import stays in the list)
 3. Invoices arrive → upload PDFs → review & match → import
 4. End of week → upload the POS sales CSV
 5. Variance page updates automatically

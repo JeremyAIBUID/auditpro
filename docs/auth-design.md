@@ -93,9 +93,11 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
-old code overwrites that code's earlier count (below); no fix is built yet. B4 (Worker enforce) is
-written and harness-tested 9 Dec 2026, and committed; it is not deployed yet (§7). Next: deploy B4,
-then "Before B5.4" below.**
+old code overwrites that code's earlier count (below). B4 (Worker enforce) is written and
+harness-tested 9 Dec 2026, and committed; it is not deployed yet (§7). **r105 (count identity, not a B
+step) is written and harness-tested 10 Dec 2026 and committed, NOT pushed, and its SQL is NOT run yet**
+("r105 — count identity", below). It fixes that overwrite and does "Before B5.4" step 2. Next: run
+r105's SQL, then push r105, then deploy B4, then the rest of "Before B5.4" below.**
 
 ### Before B5.4 (locking `ap_mobile_counts`)
 In this order, each one confirmed before the next:
@@ -107,7 +109,15 @@ In this order, each one confirmed before the next:
 2. **Then remove the desktop's `client_slug IS NULL` import fallback** in `importByCode` (the
    comment above it still says "REMOVE … in B3b (r103)"). While it exists, an untagged count can be
    imported into any venue by its code. That includes counts untagged by a venue delete (§6 note 7).
+   **Done in r105** (committed 10 Dec 2026, not live yet). The live table held no untagged count
+   that day (read-only: 2 rows, both tagged). This makes step 1's "any other phone" check urgent:
+   once r105 is live, a count from a phone still on r101 arrives untagged, and the desktop answers
+   "not found" for its code. The count is not lost (it is on the server, and on the phone).
 3. Then B5.4 itself, with the TRUNCATE revoke (§6 note 1).
+
+Not an auth prerequisite, but strongly advised before B5.4: **every phone on r105.** B5.4's
+per-venue policy does not stop an r104 phone from overwriting its own venue's older count by code.
+Only r105 does that.
 
 r104 also fixed the desktop's delete-venue box (r103), which showed the venue name in CAPITALS: a
 global `label` rule uppercased it, while the typed match is case-sensitive. That is the only desktop
@@ -136,8 +146,8 @@ row. The desktop imported it 8 s later (`importedCounts`: 21:12:42 UTC). A first
 9 Dec found no new row at all; the sync was re-run, and the server then showed it. A sync check
 counts only when the server shows the row.
 
-**Found by the check: a re-sync under an old code overwrites that code's earlier count.** No fix is
-built yet.
+**Found by the check: a re-sync under an old code overwrites that code's earlier count.** Fixed by
+r105 ("r105 — count identity", below): committed 10 Dec 2026, not live yet.
 - The phone keeps its session code per venue until **Reset for next audit**, and this phone had kept
   `AP-3128` since 21 August. r104's INSERT hit the duplicate code. Its PATCH (code + this venue's
   slug, meant for a re-sync of the SAME count) then rewrote the 21 August row with the 1-line test.
@@ -148,10 +158,34 @@ built yet.
   9 Dec, 1 line). The old record is in the 19 Nov backup.
 - §3's per-venue policy allows this PATCH (it is the venue's own row), so B5.4 does not stop it.
 
+### r105 — count identity (written 10 Dec 2026; committed, NOT pushed; SQL NOT run)
+The fix for the overwrite above. Not a B step. Full write-up: `docs/build-history.md`, "EVERY COUNT
+GETS ITS OWN IDENTITY (r105)".
+- **SQL** (`sql/r105-count-id.sql`, `r105-verify.sql`, `r105-rollback.sql`): `ap_mobile_counts.count_id`
+  is `uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE`. Each existing row gets its own id.
+  `UNIQUE (code)` stays. Nothing else on the table changes: not RLS, the policy, the grants or
+  `client_slug`.
+- **Phone:** every count gets a `count_id` when it starts, kept beside its code until Reset. A sync
+  updates ONLY the row with that `count_id` at this venue. A code held by any other count (older, or
+  another phone's) is never touched: the count goes under a fresh code, which the phone shows. Reset
+  gives a new code AND a new id. A count saved by r104 has no id, so it gets a new one; its first
+  sync therefore leaves the old code's row alone.
+- **Desktop:** every import is kept (`importedCounts` is appended, never replaced). A count imported
+  before, by code or by `count_id`, is imported again only after a question that names when and how
+  many lines. The untagged fallback is gone (step 2 above). Backups carry `ap_mobile_counts`
+  (schema 3).
+- **The order:** the SQL first, then push r105. The r104 apps work the same before and after the
+  SQL, because the DEFAULT gives an r104 INSERT an id. An r105 phone on a server without the column
+  refuses to sync and names the SQL, writing nothing.
+
 The first sync attempt stopped on a message about a Kirin product. The only message in the sync path
 that names a product is r90's "shadowed product" confirm in `acceptAndSync`: a phone-made product
 under a name the venue catalogue now uses. It is a confirm, not a refusal (Cancel stops, OK syncs),
-and it is not an r104 change.
+and it is not an r104 change. **r105** asks it only when the count contains a clashing product, and
+spells out what OK and Cancel do. It also ends a false alarm: a product the phone had made AND saved
+to the catalogue was reported as clashing with itself on the next load. Now only a different vessel
+(volume, empty or full weight) counts as a clash. The live Kirin rows cannot show whether that false
+alarm is what fired on 9 Dec.
 
 ### What live showed on 30 Nov 2026 (read-only probes)
 - **"B3A Test" is deleted, and left nothing behind.** Only 1 Up Sports Bar remains in `ap_clients`.
@@ -217,6 +251,8 @@ The SQL header of `sql/b1-foundation.sql` gives the full reasoning.
   because its name reads as `ap_clients.id`, the bigint row id.
 - **Keep `UNIQUE (code)`.** r101's desktop imports by code alone. Move to `(client_slug, code)` only
   in the build where both apps send and filter by slug.
+  **r105** adds `count_id` (uuid, unique) as each count's identity and still keeps `UNIQUE (code)`:
+  the r104 phone's re-sync relies on it.
 
 ## 6. Notes for B5, measured by the B1 harness (NOT part of the 20 Nov design)
 
@@ -236,7 +272,8 @@ baseline and ran r101's real request shapes against them.
    every count** (the server slug). It never deletes, and it updates only a row whose code AND
    `client_slug` are its own, so §3's per-venue policy changes nothing it does. That includes
    overwriting an OLDER count of its own venue under a reused code (found live 9 Dec 2026, §4). See
-   "Before B5.4" in §4.
+   "Before B5.4" in §4. **r105** updates only the row whose `count_id` (and `client_slug`) is its
+   own, so that overwrite ends once a phone runs r105; §3's policy is still unaffected.
 3. **Master writes are owner-only, so an auditor's master write is refused.** That includes
    `addToMasterCatalogue` (density edits from `saveProduct` and invoice import). r101 only
    `console.warn`s on that failure, so an auditor's density correction would silently never reach
@@ -266,7 +303,7 @@ baseline and ran r101's real request shapes against them.
      but every backup still includes them. (§3: deleting them is the owner's alone.)
    - `ap_mobile_counts`: **kept**, with `client_slug` cleared to NULL (`ON DELETE SET NULL`). An
      untagged count can be imported into **any** venue by its code while r102's `IS NULL` fallback
-     exists. That is one more reason B3b removes it.
+     exists. That is one more reason to remove it: **r105 does** (committed 10 Dec 2026).
    - Storage: the PDFs under `Invoices/<slug>/` are **kept**.
    - "B3A Test" (`c_1796002583035`), measured live 30 Nov 2026: 0 period rows, 0 phone counts,
      0 products, 0 invoices. It was deleted the same day; re-measured afterwards, nothing was left
