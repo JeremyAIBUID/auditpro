@@ -235,6 +235,12 @@ Each exists because skipping it once shipped a defect or a false claim.
 5. ~~Delete the `Invoices` bucket's two "allow public access" policies~~ — **done** (reported by
    Jeremy 2026-11-19, with a real upload and the old links both verified working afterwards).
 
+## Backlog
+Small jobs, done by hand. Remove an item once it is done and checked.
+1. **Delete `B4-LIVE-CHECK.pdf` from Storage** (Supabase → Storage → bucket `Invoices` → folder
+   `c_1775024388916`). B4's live upload check wrote it on 10 Dec 2026 (`docs/auth-design.md` §7).
+   It is a test file: it was uploaded from the console, so no invoice links to it.
+
 ---
 
 ## Supabase Schema

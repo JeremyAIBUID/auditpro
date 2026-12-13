@@ -593,17 +593,17 @@ B4 (`c308c10`) is live, with `AUTH_MODE` = `enforce`. Recorded 14 Dec 2026.
   to `c308c10` through the Cloudflare content API.
 - **The variables** (names only): `AUTH_MODE` = `enforce`, `SUPABASE_URL`,
   `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `ANTHROPIC_KEY`, `ALLOWED_SLUGS`.
-- **Jeremy's checks passed:**
+- **Jeremy's checks passed (10 Dec 2026):**
   - the step-4 pre-check: `ap_is_staff 200 true` and `ap_can_work 200 true`;
-  - the desktop's AI comments work through the Worker, signed in.
+  - the desktop's AI comments work through the Worker, signed in;
+  - the step-6 upload: `B4-LIVE-CHECK.pdf` went up through the Worker with Jeremy's sign-in, and came
+    back with a signed link.
 - **A request with no login is refused** (curl, 14 Dec 2026; nothing reached Anthropic or Storage):
   - `POST /invoice-pdf` with no token and a body that is not a PDF → `401 auth_required`. Report mode
     answered the same request `415 not_pdf` (25 Nov), so the gate is on, and it comes first.
   - The same request with `Authorization: Bearer junk` → `401 token_invalid`.
   - `POST /` with `{}` and no token → `401 auth_required`.
   - The preflight still answers `200` with `Access-Control-Allow-Headers: Content-Type, Authorization`.
-- **Not yet seen live: an upload through the enforcing Worker.** No step-6 `B4-LIVE-CHECK` upload
-  was reported. The next invoice import with a PDF is the first. The Cloudflare log should show
-  `check=can_work member=yes status=200`. If the upload is refused, the invoice itself is still
-  saved: the upload banner names the failure and `retryInvoiceUploads()` retries it (r100).
+- **The upload check left one test file:** `Invoices/c_1775024388916/B4-LIVE-CHECK.pdf`. It was
+  uploaded from the console, so no invoice links to it. Deleting it is on the backlog (CLAUDE.md).
 - **Roll back:** set `AUTH_MODE` back to `report` and Deploy. The Worker is then B2 exactly.
