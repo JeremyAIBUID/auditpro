@@ -85,19 +85,20 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B2** | Worker **log-only** mode. It verifies logins and refuses nothing (§7). **Done: deployed live 25 Nov 2026** (`271c1d6`, see below). |
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
-| **B4** | Worker **enforce**. **Written and harness-tested 9 Dec 2026; committed, NOT deployed** (§7, "B4 — enforce"). Jeremy deploys it with `AUTH_MODE` still `report`, then switches it to `enforce`. |
+| **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. |
 | **B6** | Close-out. |
 
-**Status as of 11 Dec 2026: B0, B1, B2, B3a and B3b are done. B3a (r102, desktop sign-in) went live on
+**Status as of 14 Dec 2026: B0, B1, B2, B3a, B3b and B4 are done. B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
-old code overwrites that code's earlier count (below). B4 (Worker enforce) is written and
-harness-tested 9 Dec 2026, and committed; it is not deployed yet (§7). **r105 (count identity, not a B
+old code overwrites that code's earlier count (below). B4 (Worker enforce) went live on
+10 Dec 2026 with `AUTH_MODE` = `enforce`, and its live checks passed (§7). **r105 (count identity, not a B
 step) is live: its SQL was applied 10 Dec 2026, the app was pushed the same day, and the live checks
 passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite and does "Before B5.4"
-step 2. Next: deploy B4, then the rest of "Before B5.4" below.**
+step 2. Next: B5, one table at a time (B5.1, `ap_products`, first). B5.4 also waits for the rest
+of "Before B5.4" below.**
 
 ### Before B5.4 (locking `ap_mobile_counts`)
 In this order, each one confirmed before the next:
@@ -189,7 +190,13 @@ GETS ITS OWN IDENTITY (r105)".
 - **The server, read 11 Dec 2026 (read-only):**
   - `AP-5723` and `AP-3128` have the same `created_at` and CSV as before the push.
   - Every row has its own `count_id`, and none is untagged.
-  - Jeremy deleted the test rows; `AP-4019` (1 line) was still there at that read.
+  - Jeremy deleted the test rows; `AP-4019` (1 line) was still there at that read. It was the
+    phone re-syncing after the first delete: r105 INSERTs first, so a count whose row is gone comes
+    back as a new row until the phone is Reset. Jeremy deleted it again and Reset the phone (its
+    code is now `AP-1375`, not synced yet).
+- **Read again 14 Dec 2026 (read-only):** `AP-4019` is gone. Two rows remain, `AP-5723` and
+  `AP-3128`, with the same `created_at` and line counts as before; each has its own `count_id`,
+  and none is untagged.
 - **Not yet seen live: the desktop's re-import question.** At 06:42 UTC on 10 Dec, about 1½ hours
   after the push, AP-3128 was imported by a desktop page still running r104 (its entry has no
   `syncedAt`, which r105 always writes). That replaced the code's earlier entry, as r104 does. **An
@@ -442,7 +449,7 @@ The desktop is built against these. If B4 does it differently, the desktop must 
 B4 keeps all three. The harness runs the desktop's own `workerFetch` and `workerSaysTokenExpired`,
 taken from `index.html`, against the enforcing Worker (below).
 
-### B4 — enforce (written 9 Dec 2026; committed, NOT deployed)
+### B4 — enforce (written 9 Dec 2026; deployed live 10 Dec 2026)
 
 The code is the B4 section of `worker/auditpro-proxi.js`. It changes the Worker only: no app file,
 no SQL. With `AUTH_MODE` unset or `report`, B4 is B2 (measured, below).
@@ -577,3 +584,26 @@ user's token. The `true` answer itself needs a login; Jeremy's console pre-check
 **Roll back in one step:** set `AUTH_MODE` back to `report` (or delete it) and Deploy. The Worker
 is then B2 exactly. To go back to the B2 code itself, use Deployments → roll back, or paste the
 backup from step 1.
+
+### Deployed, 10 Dec 2026
+
+B4 (`c308c10`) is live, with `AUTH_MODE` = `enforce`. Recorded 14 Dec 2026.
+
+- **The code:** Cloudflare version `6de39e40` of `auditpro-proxi`. Jeremy checked it byte-identical
+  to `c308c10` through the Cloudflare content API.
+- **The variables** (names only): `AUTH_MODE` = `enforce`, `SUPABASE_URL`,
+  `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `ANTHROPIC_KEY`, `ALLOWED_SLUGS`.
+- **Jeremy's checks passed:**
+  - the step-4 pre-check: `ap_is_staff 200 true` and `ap_can_work 200 true`;
+  - the desktop's AI comments work through the Worker, signed in.
+- **A request with no login is refused** (curl, 14 Dec 2026; nothing reached Anthropic or Storage):
+  - `POST /invoice-pdf` with no token and a body that is not a PDF → `401 auth_required`. Report mode
+    answered the same request `415 not_pdf` (25 Nov), so the gate is on, and it comes first.
+  - The same request with `Authorization: Bearer junk` → `401 token_invalid`.
+  - `POST /` with `{}` and no token → `401 auth_required`.
+  - The preflight still answers `200` with `Access-Control-Allow-Headers: Content-Type, Authorization`.
+- **Not yet seen live: an upload through the enforcing Worker.** No step-6 `B4-LIVE-CHECK` upload
+  was reported. The next invoice import with a PDF is the first. The Cloudflare log should show
+  `check=can_work member=yes status=200`. If the upload is refused, the invoice itself is still
+  saved: the upload banner names the failure and `retryInvoiceUploads()` retries it (r100).
+- **Roll back:** set `AUTH_MODE` back to `report` and Deploy. The Worker is then B2 exactly.

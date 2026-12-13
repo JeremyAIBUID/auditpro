@@ -2992,7 +2992,14 @@ desktop's re-import replaced that code's `importedCounts` record, and no backup 
     same CSV md5 as before the push.
   - Every row has its own `count_id`; 0 untagged.
   - Jeremy deleted the test rows AP-2779 and AP-6611. AP-4019 (row 34, 1 line, synced 2026-12-10
-    20:40:14 UTC) was still on the server at that read.
+    20:40:14 UTC) was still on the server at that read. It was the phone re-syncing after the first
+    delete: `pushCountToSupabase` INSERTs first, so a count whose row is gone comes back as a new
+    row until the phone is Reset. Jeremy deleted it again and Reset the phone (new code AP-1375, not
+    synced yet).
+- **Read again 14 Dec 2026 (read-only):** AP-4019 is gone. Two rows remain: AP-5723 (88 lines) and
+  AP-3128 (1 line), with the `created_at` above, each with its own `count_id`, 0 untagged. CSV md5s,
+  for the next comparison: AP-5723 `ee0ec0a7c63d5dbc94adf23d72c79449`, AP-3128
+  `c2462875fd8cec7de7a7e2fb2d15f229`. The import list is unchanged (the two entries below).
 - **Not yet seen live:** the desktop's re-import question, and a schema-3 backup.
   - The venue's import list holds only AP-5723 and AP-3128.
   - The AP-3128 entry is dated 2026-12-10 06:42:35 UTC, about 1½ hours after the push. It has no

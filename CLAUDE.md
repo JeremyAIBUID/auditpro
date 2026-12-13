@@ -9,7 +9,7 @@ apps with Supabase persistence. No framework, no build step — pure vanilla JS.
 
 **Build history:** the full per-build write-ups (r79–r100 — rationale, live measurements, harness results, deliberately-deferred items) are in `docs/build-history.md`, which is NOT auto-loaded; read the relevant section before changing that area.
 
-**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1, B2 and B3a done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) was pushed and live 30 Nov, and "B3A Test" is deleted (verified live 30 Nov: nothing left behind). B3b = r104 (phone sign-in, venue-tagged counts, plus the desktop delete-label fix) was pushed and live 30 Nov, and Jeremy's live checks passed 9 Dec, confirmed on the server (AP-3128 rewritten 9 Dec, tagged `c_1775024388916`). The check found that a re-sync under an old code overwrites that code's earlier count (see "Mobile → Desktop handoff"). **r105 (count identity, not a B step) fixes it: its SQL (`sql/r105-count-id.sql`) was applied and verified 10 Dec, r105 was pushed and live the same day, and Jeremy's live checks passed 11 Dec, confirmed on the server (AP-5723 and AP-3128 untouched).** r105 also removes the desktop's `IS NULL` import fallback (B5.4 prerequisite 2). B4 (Worker enforce) is written and harness-tested 9 Dec, committed, NOT deployed: Jeremy deploys it with `AUTH_MODE` still `report`, then switches it to `enforce` (steps and one-step rollback in `docs/auth-design.md` §7). Next: deploy B4; then B5.4 (every phone in use on r105 first).**
+**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1, B2 and B3a done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) was pushed and live 30 Nov, and "B3A Test" is deleted (verified live 30 Nov: nothing left behind). B3b = r104 (phone sign-in, venue-tagged counts, plus the desktop delete-label fix) was pushed and live 30 Nov, and Jeremy's live checks passed 9 Dec, confirmed on the server (AP-3128 rewritten 9 Dec, tagged `c_1775024388916`). The check found that a re-sync under an old code overwrites that code's earlier count (see "Mobile → Desktop handoff"). **r105 (count identity, not a B step) fixes it: its SQL (`sql/r105-count-id.sql`) was applied and verified 10 Dec, r105 was pushed and live the same day, and Jeremy's live checks passed 11 Dec, confirmed on the server (AP-5723 and AP-3128 untouched).** r105 also removes the desktop's `IS NULL` import fallback (B5.4 prerequisite 2). B4 (Worker enforce) is live: deployed 10 Dec 2026 with `AUTH_MODE=enforce` (Cloudflare version `6de39e40`, byte-identical to `c308c10`), and its live checks passed (`docs/auth-design.md` §7, with the one-step rollback). Next: B5, one table at a time (B5.1, `ap_products`, first); B5.4 also waits for "Before B5.4" in `docs/auth-design.md` (every phone in use on r105 first).**
 
 ---
 
@@ -163,7 +163,7 @@ that, instead of piping a heredoc, whenever the content contains backslash escap
 | `sw.js` | cache `auditpro-v11`. **Not registered by either app** — legacy, inert |
 | `manifest-desktop.json` | name "Jeremyaibuild Stock Count". **Not linked from any page** — inert |
 | `backup-pre-r18.json`, `backup-pre-r19.json` | old hand-taken client-data backups. `backup-pre-r18.json` is the **shape precedent** for r99's export (top-level `backup_taken` / `note` + table-named row arrays); its one invoice `pdfUrl` token was redacted in r101 (`?token=REDACTED_r101`). **Backups r99 writes are NOT committed** — they are ~950 KB of venue data and can carry site codes from Client info, and this repo is public. |
-| `worker/auditpro-proxi.js` | the Cloudflare Worker source (r100 + **B2**: the login check, which LOGS `[auth] … auth=ok|missing|expired|invalid` + **B4**: with `AUTH_MODE=enforce` it REFUSES before anything goes upstream: `401 auth_required / token_invalid / token_expired`, `403 not_a_member` (`ap_is_staff()` for AI, remembered 5 min; `ap_can_work(slug)` on every upload, after `ALLOWED_SLUGS`), `503` when it cannot check (fail closed), `400` past `max_tokens` 4096. With `AUTH_MODE` unset/`report` it is B2 byte-for-byte. Rules in `docs/auth-design.md` §7). Holds **no** secrets — only `env.ANTHROPIC_KEY`, `env.SUPABASE_SECRET_KEY`, `env.SUPABASE_URL`, optional `env.ALLOWED_SLUGS`, optional plain `env.AUTH_MODE` (unset/`report`/`enforce`), and (B4, enforce only) plain `env.SUPABASE_PUBLISHABLE_KEY`. **Pushing it does not deploy it** — it is pasted into the Cloudflare editor. **B2 (`271c1d6`) is the live version, deployed 25 Nov 2026** (checks in `docs/auth-design.md` §7). **B4 is committed, NOT deployed** (9 Dec 2026). |
+| `worker/auditpro-proxi.js` | the Cloudflare Worker source (r100 + **B2**: the login check, which LOGS `[auth] … auth=ok|missing|expired|invalid` + **B4**: with `AUTH_MODE=enforce` it REFUSES before anything goes upstream: `401 auth_required / token_invalid / token_expired`, `403 not_a_member` (`ap_is_staff()` for AI, remembered 5 min; `ap_can_work(slug)` on every upload, after `ALLOWED_SLUGS`), `503` when it cannot check (fail closed), `400` past `max_tokens` 4096. With `AUTH_MODE` unset/`report` it is B2 byte-for-byte. Rules in `docs/auth-design.md` §7). Holds **no** secrets — only `env.ANTHROPIC_KEY`, `env.SUPABASE_SECRET_KEY`, `env.SUPABASE_URL`, optional `env.ALLOWED_SLUGS`, optional plain `env.AUTH_MODE` (unset/`report`/`enforce`), and (B4, enforce only) plain `env.SUPABASE_PUBLISHABLE_KEY`. **Pushing it does not deploy it** — it is pasted into the Cloudflare editor. **B4 (`c308c10`) is the live version, deployed 10 Dec 2026 with `AUTH_MODE=enforce`** (Cloudflare version `6de39e40`, checked byte-identical to the commit; checks in `docs/auth-design.md` §7). It replaced B2 (`271c1d6`, live 25 Nov–10 Dec 2026). Rollback: set `AUTH_MODE` back to `report` and Deploy; the Worker is then B2 exactly. |
 | `docs/build-history.md` | the full per-build write-ups — not auto-loaded |
 | `docs/auth-design.md` | the agreed auth design (roles, helpers, B5 policies, B0–B6 plan) — not auto-loaded, and the authority |
 | `sql/b1-foundation.sql`, `b1-verify.sql`, `b1-rollback.sql`, `baseline-2026-11-24.json` | B1 auth foundation. **Applied live and verified 24 Nov 2026** (as committed in `a73dc67`): foundation returned "B1 foundation applied" (1 owner, 2 counts tagged, 0 untagged), `b1-verify.sql` all 30 checks ok, and r101 desktop load + phone sync + import-by-code confirmed working afterwards. The superseded `e1b4b70` draft was never run. Do NOT run `b1-foundation.sql` again (its guard refuses anyway); re-check the live state with the read-only `b1-verify.sql`. Run `b1-rollback.sql` only to deliberately undo B1, and only before anything (a B5 policy) depends on it. |
@@ -223,17 +223,15 @@ Each exists because skipping it once shipped a defect or a false claim.
    GitHub** → Settings → Developer settings → Personal access tokens. Whether that happened is
    unknown — ask, don't assume. Still never echo a remote URL unredacted into a transcript or
    an artifact.
-4. **The Worker has no caller auth.** Anyone with its URL (in the page source) can spend the
-   Anthropic credits and write ≤10 MB PDFs into `Invoices/<slug>/` — **including overwriting an
-   invoice's PDF**, which its existing link then serves. `ALLOWED_SLUGS` narrows the folder only.
-   **B2 (live since 25 Nov 2026) does not change this:** it only LOGS who called. r102 (B3a, live
-   since 30 Nov 2026; the log shows `auth=ok` for it) sends the desktop user's token on every Worker
-   call (the phone never calls the Worker). Refusing is **B4: written and harness-tested 9 Dec
-   2026, committed, NOT deployed.** With `AUTH_MODE=enforce` only a signed-in owner or auditor
-   reaches Anthropic, and an upload needs `ap_can_work` for that venue. It answers an expired token
-   with `401` + `{"error":"token_expired"}`, the only 401 r102 refreshes and retries
-   (`docs/auth-design.md` §7). **This item stays open until B4 is deployed and `AUTH_MODE` is
-   `enforce`.**
+4. ~~The Worker has no caller auth~~ — **closed 10 Dec 2026: B4 is live with `AUTH_MODE=enforce`**
+   (`docs/auth-design.md` §7). Until then anyone with its URL (in the page source) could spend the
+   Anthropic credits and write ≤10 MB PDFs into `Invoices/<slug>/`, including overwriting an
+   invoice's PDF. Now only a signed-in owner or auditor (`ap_is_staff()`) reaches Anthropic, and an
+   upload needs `ap_can_work` for that venue (`ALLOWED_SLUGS` still narrows the folder). A request
+   with no login gets `401 auth_required` (probed 14 Dec 2026; nothing reached Anthropic or Storage).
+   An expired token gets `401` + `{"error":"token_expired"}`, the only 401 r102 refreshes and
+   retries. The phone never calls the Worker. The upload still upserts, so a login allowed to work
+   on a venue can replace that venue's PDFs.
 5. ~~Delete the `Invoices` bucket's two "allow public access" policies~~ — **done** (reported by
    Jeremy 2026-11-19, with a real upload and the old links both verified working afterwards).
 
@@ -671,8 +669,9 @@ exactly like an empty account.
 The desktop signs in with a Supabase Auth login (email + password; public sign-up is OFF; no
 password reset in-app — a recovery EMAIL would not work either, because r102 ignores sign-in links in
 the URL (`detectSessionInUrl: false`), so a new password is set directly in Supabase, by the owner,
-from the SQL Editor or the Auth admin API) and sends **that login's access token** on every request. Nothing depends on it yet: every table keeps its allow-all policy
-until B5, and the Worker only logs until B4. The phone got the same in B3b (r104): see the next section.
+from the SQL Editor or the Auth admin API) and sends **that login's access token** on every request. The Worker depends on it since B4 (live 10 Dec
+2026): an AI call or an upload without a valid login is refused. The tables do not yet: every table
+keeps its allow-all policy until B5. The phone got the same in B3b (r104): see the next section.
 **Live since 30 Nov 2026**, and all 8 of Jeremy's live checks passed. They are listed in
 `docs/auth-design.md` §4; check 5 confirmed the Worker logs `auth=ok` for a real login token.
 - **supabase-js 2.118.0 for AUTH ONLY**, from jsDelivr with an SRI hash (bytes checked against the
@@ -1183,8 +1182,8 @@ const APP_VERSION             // :19019
     server, never memory: a half-loaded state (r98) looks complete once serialised.
 14. **`clients = []` at boot** — there is no hardcoded demo data; everything loads from Supabase.
 15. **Never `fetch()` Supabase or the Worker directly (r102).** Supabase goes through `DB` →
-    `sbFetch`, the Worker through `workerFetch`. A bare `fetch` sends no user token, and once B4/B5
-    land it simply fails. The census in the r102 harness proves there are exactly four `fetch`
+    `sbFetch`, the Worker through `workerFetch`. A bare `fetch` sends no user token: the Worker has
+    refused it since B4 (`401 auth_required`), and once B5 lands Supabase will too. The census in the r102 harness proves there are exactly four `fetch`
     calls in the file, all inside the doors — keep it that way.
 16. **A venue created by `addClient` has no `insightPrev` / `metrics`** — the dashboard render
     crashed on it from April 2026 until r102 guarded those two lines. Any new dashboard field must
