@@ -86,10 +86,10 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **written and harness-tested 14 Dec 2026; committed, NOT run** ("B5.1 — lock `ap_products`", below). |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). |
 | **B6** | Close-out. |
 
-**Status as of 14 Dec 2026: B0, B1, B2, B3a, B3b and B4 are done. B3a (r102, desktop sign-in) went live on
+**Status as of 15 Dec 2026: B0, B1, B2, B3a, B3b, B4 and B5.1 are done. B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -97,10 +97,11 @@ old code overwrites that code's earlier count (below). B4 (Worker enforce) went 
 10 Dec 2026 with `AUTH_MODE` = `enforce`, and its live checks passed (§7). **r105 (count identity, not a B
 step) is live: its SQL was applied 10 Dec 2026, the app was pushed the same day, and the live checks
 passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite and does "Before B5.4"
-step 2. Next: B5, one table at a time. B5.1 (`ap_products`) is written and harness-tested, NOT
-run yet (below). B5.4 also waits for the rest of "Before B5.4" below.**
+step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). Next:
+B5.2, one table at a time. The plan fixes only that `ap_mobile_counts` is B5.4 and `ap_clients`
+is last (B5.6). B5.4 also waits for the rest of "Before B5.4" below.**
 
-### B5.1 — lock `ap_products` (written 14 Dec 2026; committed, NOT run)
+### B5.1 — lock `ap_products` (written 14 Dec 2026; applied live and verified 15 Dec 2026)
 §3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
 included: nothing in either app reads the table. The `private.*` helpers are not used, and giving
 the owner access would be a change to §3, made there first.
@@ -144,10 +145,10 @@ the owner access would be a change to §3, made there first.
 - **Git history:** the desktop last used it on 8 May 2026 (`2733505`; gone from 9 May, `3e1840d`).
   The phone used it until 19 May (`6651eeb`; gone later the same day, `24f491f`). Those builds use
   the legacy keys, refused since 19 Nov, so no old device can reach it either.
-- **Live (read-only, the publishable key alone):** 10 rows. 5 are under `c_1775024388916` (last
+- **Live before B5.1 (read-only, the publishable key alone, 14 Dec 2026):** 10 rows. 5 are under `c_1775024388916` (last
   written 5 May 2026) and 5 under the old name-made slug `c_1_up_sports_bar` (last written
   15 May). Columns: `id`, `client_slug`, `data`, `product_name`, `updated_at`. **Anyone with the
-  publishable key can read them today**, and by the baseline grants also change or TRUNCATE them.
+  publishable key could read them until B5.1**, and by the baseline grants also change or TRUNCATE them.
 - The REST API refuses the OpenAPI root to the publishable key (401), so the live policy and
   grants cannot be read from outside. The baseline and B1's verify (30/30, 24 Nov) are the last
   full read, and the guard re-reads the exact state when it runs.
@@ -202,8 +203,8 @@ the owner access would be a change to §3, made there first.
      - No sync is needed: sync writes only `ap_mobile_counts`, and it would leave a test row.
    - **Anonymous is refused:**
      - A1. The publishable key alone, as a stranger would send it. Expect `401` and
-       `permission denied for table ap_products` (code `42501`). Today it answers `200` with
-       10 rows. Claude can run the same read-only check from here.
+       `permission denied for table ap_products` (code `42501`). Before B5.1 it answered `200`
+       with 10 rows. Claude can run the same read-only check from here.
        ```js
        const r = await fetch(SUPABASE_CONFIG.url + '/rest/v1/ap_products?select=id&limit=1',
          { headers: { apikey: SUPABASE_CONFIG.key } });
@@ -215,6 +216,21 @@ the owner access would be a change to §3, made there first.
 **Roll back:** SQL Editor → `sql/b5-1-rollback.sql` → "B5.1 rolled back". No app change goes with
 B5.1, so there is nothing to revert first. After B5.1, `sql/b1-verify.sql` reports `ap_products`
 as changed (its checks 21 and 23): that is this step, by design.
+
+**Applied live and verified, 15 Dec 2026.** Jeremy ran the file byte-identical to `b837b70`.
+- **Lock:** Supabase's destructive-operation warning was confirmed, and the result row read
+  `B5.1 ap_products locked | 10 | 0 | on | none | none`.
+- **Verify:** all 14 checks ok. Check 5 is the server's own answer that `authenticated` can do
+  nothing on the table.
+- **A1, anonymous refused:** the publishable key alone answered `200` with 10 rows before the
+  lock, and `401` `42501` "permission denied" after. `ap_clients` still answers `200`, as
+  expected until B5.6.
+- **Desktop:** signed in, Products loads, Download backup works.
+- **Phone:** signed in, the venue list and product search load.
+- **Probed by Claude, 15 Dec 2026** (read-only, the publishable key alone): `GET ap_products` →
+  `401`, code `42501`, "permission denied for table ap_products", and a HEAD count → `401`.
+  `ap_clients`, `ap_master_products` and `ap_mobile_counts` still answer `200` (1, 66 and 2 rows),
+  unchanged, as intended.
 
 ### Before B5.4 (locking `ap_mobile_counts`)
 In this order, each one confirmed before the next:
