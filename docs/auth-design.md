@@ -86,7 +86,7 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **written and harness-tested 15 Dec 2026; committed, NOT run** ("B5.2 — lock `ap_batches`", below). |
 | **B6** | Close-out. |
 
 **Status as of 15 Dec 2026: B0, B1, B2, B3a, B3b, B4 and B5.1 are done. B3a (r102, desktop sign-in) went live on
@@ -97,9 +97,9 @@ old code overwrites that code's earlier count (below). B4 (Worker enforce) went 
 10 Dec 2026 with `AUTH_MODE` = `enforce`, and its live checks passed (§7). **r105 (count identity, not a B
 step) is live: its SQL was applied 10 Dec 2026, the app was pushed the same day, and the live checks
 passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite and does "Before B5.4"
-step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). Next:
-B5.2, one table at a time. The plan fixes only that `ap_mobile_counts` is B5.4 and `ap_clients`
-is last (B5.6). B5.4 also waits for the rest of "Before B5.4" below.**
+step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). B5.2
+(`ap_batches`, owner only) is written and harness-tested, NOT run yet (below). Then B5.3–B5.6, one
+table at a time. The plan fixes only that `ap_mobile_counts` is B5.4 and `ap_clients` is last (B5.6). B5.4 also waits for the rest of "Before B5.4" below.**
 
 ### B5.1 — lock `ap_products` (written 14 Dec 2026; applied live and verified 15 Dec 2026)
 §3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
@@ -232,6 +232,152 @@ as changed (its checks 21 and 23): that is this step, by design.
   `401`, code `42501`, "permission denied for table ap_products", and a HEAD count → `401`.
   `ap_clients`, `ap_master_products` and `ap_mobile_counts` still answer `200` (1, 66 and 2 rows),
   unchanged, as intended.
+
+### B5.2 — lock `ap_batches` (written 15 Dec 2026; committed, NOT run)
+§3 says **owner only**. B5.2 is the first B5 step that adds a policy (B5.1 added none).
+
+**Why `ap_batches` second** (Jeremy's pick on 15 Dec 2026, from a read-only census of the three
+tables the plan leaves unordered: `ap_batches`, `ap_master_products`, `ap_audit_sessions`):
+- it has the smallest blast radius: 0 rows, desktop only, never used by any phone build, and no
+  calculation reads it;
+- §3's rule for it is the simplest: `is_owner()`, with no per-venue test;
+- a mistake shows as a failed Save batch, with nothing in the table to lose.
+
+**Files:** `sql/b5-2-lock-ap-batches.sql`, `b5-2-verify.sql` (18 checks), `b5-2-rollback.sql`.
+- **What it does** (one transaction):
+  - drops the allow-all policy `public_all`;
+  - REVOKEs ALL from `anon`, TRUNCATE and MAINTAIN (Postgres 17+) included;
+  - leaves `authenticated` only SELECT, INSERT and UPDATE, which is what the desktop uses. DELETE,
+    TRUNCATE, REFERENCES, TRIGGER and MAINTAIN are revoked. The app never deletes a batch row:
+    every batch lives in row 1's list, which is saved whole;
+  - adds ONE policy, `ap_batches_owner_only`: PERMISSIVE, FOR ALL, TO `authenticated`, with USING
+    and WITH CHECK both `(select private.is_owner())`, the style B1 used for its own policies.
+- **What each caller gets afterwards** (measured in the harness, with the SQL the REST API runs
+  for each desktop request):
+  - **the owner:** load, backup and Save batch work. The first save creates row 1, and later
+    saves update it. DELETE and TRUNCATE are refused, and the app sends neither;
+  - **a signed-in login that is not the owner** (an auditor, a client member, or a login with no
+    profile): it sees no row, which is an empty list, not an error. Save batch is refused with
+    `42501`, which the REST API answers as 403. So the desktop shows a failed save and does not
+    sign anyone out. DELETE and TRUNCATE are refused. A PATCH, which the app never sends, matches
+    no row;
+  - **`anon`:** every request is refused (401);
+  - **`service_role` and the table owner:** unchanged.
+- **The guard** refuses, changing nothing, unless:
+  - the table is exactly as B1 recorded it, the same test as B5.1's (RLS on; the one `public_all`
+    policy; the 7 privileges, plus MAINTAIN on 17+, for `anon` and `authenticated`, from the owner,
+    with no grant option; nothing for PUBLIC or on a column);
+  - `private.is_owner()` exists, is SECURITY DEFINER, and `authenticated` may run it. Without that,
+    the policy would refuse every login, the owner's included;
+  - at least one login is marked owner in `ap_profiles`, so the lock cannot shut everyone out.
+- **Before committing, the file proves:**
+  - RLS is on;
+  - exactly the one owner-only policy is there. Its printed test is compared with spaces and
+    case ignored, so the check does not depend on how the server prints it;
+  - nothing is granted to `anon` or PUBLIC, on the table or a column;
+  - `authenticated` holds exactly INSERT, SELECT and UPDATE, from the owner;
+  - `has_table_privilege` and `has_any_column_privilege` give exactly that for both roles,
+    counting anything inherited through another role.
+
+  Any doubt raises, and the whole file rolls back.
+
+**Why it is safe (measured 15 Dec 2026):**
+- **Only the desktop uses `ap_batches`, and always with the signed-in login's token:**
+  - `dbLoadAll`: `GET ?id=eq.1`, the last read of the load. A failure there is only a console
+    error;
+  - the backup: `GET ?order=id.asc`. It is owner-only already, and an empty table is a clean read;
+  - `dbSaveBatches`: one upsert of row 1 (`POST`, merge on the primary key), from **Save batch**.
+    It is sent twice per save, because both `saveBatch` and its wrapper call it.
+
+  No phone build has ever used the table (the git history of `mobile.html`), and the Worker does
+  not touch it. Nothing reaches it while signed out: the desktop refuses a request with no token
+  before sending it.
+- **No calculation reads cocktail batches.** The array is only rendered and saved.
+- **Live (read-only, the publishable key alone):** 0 rows. The columns are `id`, `data` and
+  `updated_at`: each was probed by name, and other names answer `42703`.
+- **The only login is the owner's** (B1: `owner_logins` 1), so nothing the app does changes.
+- **Found in passing:** the Delete button on a batch card calls `deleteBatch`, which does not
+  exist (CLAUDE.md backlog). When it is fixed, it should save the shortened list rather than
+  delete the row, because `authenticated` has no DELETE.
+
+**Harness** (scratchpad, PGlite; Postgres 19, plus a text-substituted run of the pre-17 branch):
+**201 / 201**. The fixture is the live state, built from the repo's own SQL where it can be:
+- B1's real schema, tables, helpers, grants and policies;
+- the real B5.1 lock;
+- an owner, an auditor, a client member, and a login with no profile.
+
+Each request runs as the REST API runs it: `SET LOCAL ROLE`, plus the login's claims.
+- **The verify fails exactly checks 2–6 before the lock** (the negative control), and passes all
+  18 after. It still passes once row 1 exists.
+- **`private.is_owner()` answers as the design says** under each login's claims: true for the
+  owner only, and `anon` may not call it.
+- **After the lock:**
+  - `anon` is refused on every request;
+  - the owner saves (creating row 1, then updating it), loads and backs up;
+  - the three non-owner logins see no row, and their save, delete and TRUNCATE are refused, on an
+    empty table and on row 1 alike. Row 1's data is unchanged by every refused request;
+  - `service_role` still reads it;
+  - `anon` still reads and writes the four open tables, and `ap_products` stays refused.
+- **A whole-catalog diff is derived, not listed:**
+  - only `ap_batches`' access list, its policies and one comment changed;
+  - 13 access-list entries were removed: `anon`'s 8, and `authenticated`'s DELETE, MAINTAIN,
+    REFERENCES, TRIGGER and TRUNCATE. None were added;
+  - one policy was swapped for the other.
+- **`sql/b5-1-verify.sql` on the locked state fails exactly 21, 22 and 23**, as its header says it
+  will.
+- **The rollback gives back the exact pre-state:** access lists, policies, comments, columns,
+  constraints and rows. A row 1 saved after the lock stays, and only the rows differ. A second run
+  of either file refuses and changes nothing, and re-applying after a rollback gives the same
+  locked state.
+- **Refusals:**
+  - 21 wrong pre-states are each refused, and nothing changes. These are B5.1's cases, plus: the
+    owner-only policy already there, the helper missing or not SECURITY DEFINER, `authenticated`
+    unable to run it (no EXECUTE, or no USAGE on `private`), and no owner login;
+  - a role through which `anon` inherits SELECT, or `authenticated` inherits DELETE, is caught by
+    the proof before commit, and the whole file is rolled back;
+  - the rollback refuses 9 wrong states, among them a widened owner policy, a column grant, and
+    DELETE given back to `authenticated`.
+- **34 verify mutations** each fail exactly the check they should.
+- **24 / 24 mutants of the three files caught.** Among them:
+  - in the lock: no REVOKE, `authenticated` keeping DELETE/TRUNCATE or MAINTAIN, no DROP POLICY,
+    the policy widened (USING true, WITH CHECK true, TO public), each guard removed, no proof
+    before commit;
+  - in the rollback: no MAINTAIN or no DELETE given back, the policy not permissive, the guard
+    removed or loosened;
+  - six weakened verify checks.
+
+**Run (Jeremy), in this order:**
+1. SQL Editor → paste `sql/b5-2-lock-ap-batches.sql` whole → Run. Supabase may warn about a
+   destructive operation (the DROP POLICY); confirm. Expect one row: `B5.2 ap_batches locked`,
+   `rows` 0, `policy` `ap_batches_owner_only (ALL, to authenticated)`, `rls` on, `anon_privileges`
+   none, `authenticated_privileges` `INSERT,SELECT,UPDATE`, `owner_logins` 1. A red
+   "B5.2 NOT APPLIED" means nothing changed: send it to Claude.
+2. Paste `sql/b5-2-verify.sql` → Run → "all 18 checks ok".
+3. **The live checks:**
+   - L1. **Desktop:** hard refresh. Still signed in, and no red banner.
+   - L2. **Desktop console**, signed in: save the current, empty batch list. The line refuses to
+     save if any batch is in memory. Expect `saved: true`:
+     ```js
+     batches.length === 0 ? console.log('saved:', await dbSaveBatches()) : console.log('NOT SAVED:', batches.length, 'batches in memory');
+     ```
+     `true` also proves the owner's read: the save asks for its row back, which has to pass the
+     policy's SELECT side too. Then SQL Editor → `select id, data from public.ap_batches;` → one
+     row: `id` 1, `data` `[]`.
+     That row is what the app reads as "no batches", the same as no row. The verify still passes:
+     its check 11 allows row 1.
+   - L3. **A stranger is refused:** the publishable key alone. Expect `401` and
+     `permission denied for table ap_batches` (code `42501`). Before B5.2 it answered `200` and
+     `[]`. Claude can run the same read-only check from here.
+     ```js
+     const r = await fetch(SUPABASE_CONFIG.url + '/rest/v1/ap_batches?select=id&limit=1',
+       { headers: { apikey: SUPABASE_CONFIG.key } });
+     console.log(r.status, await r.text());
+     ```
+
+**Roll back:** SQL Editor → `sql/b5-2-rollback.sql` → "B5.2 rolled back". No app change goes with
+B5.2, so there is nothing to revert first. Row 1, if L2 saved it, stays. After B5.2,
+`sql/b1-verify.sql` checks 21, 22 and 23 and `sql/b5-1-verify.sql` checks 21, 22 and 23 report
+`ap_batches` as changed: that is this step, by design.
 
 ### Before B5.4 (locking `ap_mobile_counts`)
 In this order, each one confirmed before the next:
