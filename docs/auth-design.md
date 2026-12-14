@@ -226,6 +226,7 @@ as changed (its checks 21 and 23): that is this step, by design.
   lock, and `401` `42501` "permission denied" after. `ap_clients` still answers `200`, as
   expected until B5.6.
 - **Desktop:** signed in, Products loads, Download backup works.
+- **D4 (desktop console, `403`):** not run, on purpose: covered by verify check 5.
 - **Phone:** signed in, the venue list and product search load.
 - **Probed by Claude, 15 Dec 2026** (read-only, the publishable key alone): `GET ap_products` →
   `401`, code `42501`, "permission denied for table ap_products", and a HEAD count → `401`.
