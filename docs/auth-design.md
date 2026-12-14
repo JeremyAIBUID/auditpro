@@ -86,7 +86,7 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **written and harness-tested 14 Dec 2026; committed, NOT run** ("B5.1 — lock `ap_products`", below). |
 | **B6** | Close-out. |
 
 **Status as of 14 Dec 2026: B0, B1, B2, B3a, B3b and B4 are done. B3a (r102, desktop sign-in) went live on
@@ -97,8 +97,124 @@ old code overwrites that code's earlier count (below). B4 (Worker enforce) went 
 10 Dec 2026 with `AUTH_MODE` = `enforce`, and its live checks passed (§7). **r105 (count identity, not a B
 step) is live: its SQL was applied 10 Dec 2026, the app was pushed the same day, and the live checks
 passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite and does "Before B5.4"
-step 2. Next: B5, one table at a time (B5.1, `ap_products`, first). B5.4 also waits for the rest
-of "Before B5.4" below.**
+step 2. Next: B5, one table at a time. B5.1 (`ap_products`) is written and harness-tested, NOT
+run yet (below). B5.4 also waits for the rest of "Before B5.4" below.**
+
+### B5.1 — lock `ap_products` (written 14 Dec 2026; committed, NOT run)
+§3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
+included: nothing in either app reads the table. The `private.*` helpers are not used, and giving
+the owner access would be a change to §3, made there first.
+
+**Files:** `sql/b5-1-lock-ap-products.sql`, `b5-1-verify.sql` (14 checks), `b5-1-rollback.sql`.
+- **What it does:** one transaction, two statements. It drops the one policy, `public_all`
+  (FOR ALL TO public, true / true), and REVOKEs ALL from `anon` AND `authenticated`. That covers
+  TRUNCATE, which RLS does not govern (§6 note 1), and MAINTAIN on Postgres 17+.
+- **What it leaves:** RLS stays on, so with no policy no row passes. The rows, columns and key are
+  kept. `service_role` and the table owner are not touched, so the dashboard's Table Editor still
+  shows the rows. The sequence is not touched either: the REST API cannot reach it. Every other
+  table keeps its allow-all policy.
+- **The guard** refuses, changing nothing, unless the table is exactly as B1 recorded it on
+  24 Nov 2026 (the baseline):
+  - RLS on;
+  - one policy, `public_all`, PERMISSIVE, `{public}`, ALL, true / true;
+  - `anon` and `authenticated` each hold exactly the 7 privileges, granted by the owner, with no
+    grant option;
+  - nothing granted to PUBLIC, and no column-level grant.
+  That exact state is what the rollback puts back.
+- **Postgres 17's MAINTAIN** (measured in PGlite): `GRANT ALL` includes it there, and the
+  `information_schema` view the baseline came from does **not** show it. So the baseline cannot
+  say whether `anon` holds it live. The guard reads the table's own access list, and on Postgres
+  17+ expects MAINTAIN too. If the live server differs, it refuses and names what it found.
+- **Before committing, the file proves the lock:**
+  - no policy is left, and RLS is on;
+  - no access-list entry is left for `anon`, `authenticated` or PUBLIC, on the table or a column;
+  - `has_table_privilege` and `has_any_column_privilege` are false for both roles, for every
+    privilege.
+  Any doubt raises, and the whole file rolls back.
+
+**Why it is safe (measured 14 Dec 2026):**
+- **No live code path reads or writes `ap_products`.** In the current files it appears only in:
+  - the desktop's commented-out bootstrap SQL;
+  - two lookup maps in `DB` (`keyCol`, `upsertResult`'s conflict column), which no caller reaches;
+  - the backup's list of tables it leaves out.
+
+  The census of every `DB.*` call's table argument (15 in `index.html`) and every phone
+  `sbRequest` path (8) names it nowhere, and nor does `BACKUP_TABLES`. The Worker calls only
+  Storage and the two RPCs.
+- **Git history:** the desktop last used it on 8 May 2026 (`2733505`; gone from 9 May, `3e1840d`).
+  The phone used it until 19 May (`6651eeb`; gone later the same day, `24f491f`). Those builds use
+  the legacy keys, refused since 19 Nov, so no old device can reach it either.
+- **Live (read-only, the publishable key alone):** 10 rows. 5 are under `c_1775024388916` (last
+  written 5 May 2026) and 5 under the old name-made slug `c_1_up_sports_bar` (last written
+  15 May). Columns: `id`, `client_slug`, `data`, `product_name`, `updated_at`. **Anyone with the
+  publishable key can read them today**, and by the baseline grants also change or TRUNCATE them.
+- The REST API refuses the OpenAPI root to the publishable key (401), so the live policy and
+  grants cannot be read from outside. The baseline and B1's verify (30/30, 24 Nov) are the last
+  full read, and the guard re-reads the exact state when it runs.
+
+**Harness** (scratchpad, PGlite; Postgres 19, plus a text-substituted run of the pre-17 branch):
+**117 / 117**. The SQL files are run whole, as the SQL Editor runs them.
+- **The verify fails exactly checks 2, 3, 4 and 5 before the lock** (the negative control), and
+  passes all 14 after.
+- **After the lock, as `anon` and as `authenticated`:** SELECT, INSERT, UPDATE, DELETE and
+  TRUNCATE are each refused with `42501`. `service_role` and the owner still read all 10 rows.
+  `anon` still reads and writes the five other tables; that probe was first shown to pass on the
+  pre-lock state.
+- **A whole-catalog diff is derived, not listed:** only `ap_products`' access list and its one
+  policy changed. 16 entries were removed (8 privileges × 2 roles), none were added, and one
+  policy was dropped.
+- **The rollback gives back the exact pre-state:** access lists, policies (PERMISSIVE included),
+  RLS, columns, constraints and the rows' md5. A second run of either file refuses and changes
+  nothing.
+- **Refusals:** 15 wrong pre-states are each refused, and nothing changes. Among them: RLS off,
+  the policy missing, restrictive, narrowed or with a changed condition, an extra policy, a missing
+  TRUNCATE or MAINTAIN, a grant option, a PUBLIC grant, a column grant, a second grantor, and not
+  the owner. A role that `anon` inherits SELECT through is caught by the proof before commit, and
+  the whole file is rolled back. The rollback refuses 5 wrong states.
+- **18 verify mutations** each fail exactly the check they should.
+- **13 / 13 mutants of the three files caught.** Among them: no REVOKE, no DROP POLICY, a revoke
+  from `anon` only, no grant-option or PUBLIC guard, MAINTAIN ignored, no proof before commit, the
+  rollback without MAINTAIN or permissive or its guard, and three weakened verify checks.
+
+**Run (Jeremy), in this order:**
+1. SQL Editor → paste `sql/b5-1-lock-ap-products.sql` whole → Run. Supabase may warn about a
+   destructive operation (the one DROP POLICY); confirm. Expect one row:
+   `B5.1 ap_products locked`, `rows_kept` 10, `policies` 0, `rls` on, `anon_privileges` none,
+   `authenticated_privileges` none. A red "B5.1 NOT APPLIED" means nothing changed: send it to
+   Claude.
+2. Paste `sql/b5-1-verify.sql` → Run → "all 14 checks ok".
+3. **The live checks** (nothing in the apps should change):
+   - **Desktop:**
+     - D1. Hard refresh. Still signed in, 1 Up Sports Bar on Overview, no red banner.
+     - D2. Products lists the catalogue as before.
+     - D3. Finalise audit → **Download backup** downloads. It reads the seven backed-up tables,
+       not `ap_products`.
+     - D4. In the desktop console, signed in, read the table through the app's own door. Expect
+       `403` and `permission denied for table ap_products`: even the owner's login is refused.
+       Before B5.1 this answered `200` and a row.
+       ```js
+       const r = await sbFetch(SUPABASE_CONFIG.url + '/rest/v1/ap_products?select=id&limit=1');
+       console.log(r.status, await r.text());
+       ```
+   - **Phone:**
+     - P1. Open the app: still signed in, the venue list loads, connect to 1 Up.
+     - P2. Product search finds a product.
+     - No sync is needed: sync writes only `ap_mobile_counts`, and it would leave a test row.
+   - **Anonymous is refused:**
+     - A1. The publishable key alone, as a stranger would send it. Expect `401` and
+       `permission denied for table ap_products` (code `42501`). Today it answers `200` with
+       10 rows. Claude can run the same read-only check from here.
+       ```js
+       const r = await fetch(SUPABASE_CONFIG.url + '/rest/v1/ap_products?select=id&limit=1',
+         { headers: { apikey: SUPABASE_CONFIG.key } });
+       console.log(r.status, await r.text());
+       ```
+4. Supabase's Security Advisor may now list `ap_products` under "RLS enabled, no policy". That is
+   deny-all, as intended.
+
+**Roll back:** SQL Editor → `sql/b5-1-rollback.sql` → "B5.1 rolled back". No app change goes with
+B5.1, so there is nothing to revert first. After B5.1, `sql/b1-verify.sql` reports `ap_products`
+as changed (its checks 21 and 23): that is this step, by design.
 
 ### Before B5.4 (locking `ap_mobile_counts`)
 In this order, each one confirmed before the next:
