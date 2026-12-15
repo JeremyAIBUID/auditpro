@@ -902,6 +902,7 @@ the lock was on is still on the phone: sync it again after the rollback.
   destructive-operation warning was confirmed.
 - **Verify:** all 21 checks ok.
 - **L1 (desktop):** signed in, no banner, and Download backup completes.
+  - **The schema-3 backup was seen live** (r105's format; build r106, taken 16 Dec 04:50 NZDT, after the lock): all 7 tables, and each table's row count matches the header (clients 1, sessions 3, master 66, batches 1, profiles 1, memberships 0, mobile_counts 2). The two counts' CSV md5s are unchanged (`AP-5723` `ee0ec0a7…`, `AP-3128` `c2462875…`).
 - **L2 (desktop console):** `read: true 200 1 | re-saved: true 200 | same row: true | unchanged:
   true`. The owner's read, and the request a phone's re-sync sends, both pass the policies and change
   nothing.
