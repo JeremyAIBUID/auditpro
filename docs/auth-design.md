@@ -104,10 +104,10 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **written and harness-tested 16 Dec 2026, NOT run** ("B5.4 — lock `ap_mobile_counts`", below). |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). |
 | **B6** | Close-out. |
 
-**Status as of 16 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1, B5.2 and B5.3 are done. B3a (r102, desktop sign-in) went live on
+**Status as of 16 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1, B5.2, B5.3 and B5.4 are done. B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -118,7 +118,7 @@ passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite
 step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). B5.2
 (`ap_batches`, owner only) was applied live and verified on 15 Dec 2026, and its owner-save check passed
 on r106 the same day (below). B5.3 (`ap_master_products`, read: staff, write: owner) was applied live
-and verified on 15 Dec 2026 (below). B5.4 (`ap_mobile_counts`) is written and harness-tested (16 Dec 2026) but NOT run; every step of "Before B5.4" below is now met. Then B5.5 and B5.6, one table at a time (`ap_clients` is last).**
+and verified on 15 Dec 2026 (below). B5.4 (`ap_mobile_counts`) was applied and verified on 16 Dec 2026 (below); its phone check L4 waits for the next real Accept & sync. Next is B5.5 (`ap_audit_sessions`), then B5.6 (`ap_clients`, last).**
 
 ### B5.1 — lock `ap_products` (written 14 Dec 2026; applied live and verified 15 Dec 2026)
 §3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
@@ -652,7 +652,7 @@ In this order, each one confirmed before the next:
    that day (read-only: 2 rows, both tagged). This makes step 1's "any other phone" check urgent:
    once r105 is live, a count from a phone still on r101 arrives untagged, and the desktop answers
    "not found" for its code. The count is not lost (it is on the server, and on the phone).
-3. Then B5.4 itself, with the TRUNCATE revoke (§6 note 1): written 16 Dec 2026 (below).
+3. Then B5.4 itself, with the TRUNCATE revoke (§6 note 1): applied live 16 Dec 2026 (below).
 
 Not an auth prerequisite, but strongly advised before B5.4: **every phone on r105.** B5.4's
 per-venue policy does not stop an r104 phone from overwriting its own venue's older count by code.
@@ -662,7 +662,7 @@ r104 also fixed the desktop's delete-venue box (r103), which showed the venue na
 global `label` rule uppercased it, while the typed match is case-sensitive. That is the only desktop
 change in r104.
 
-### B5.4 — lock `ap_mobile_counts` (written 16 Dec 2026; NOT run)
+### B5.4 — lock `ap_mobile_counts` (written, applied live and verified 16 Dec 2026; the phone check L4 pending)
 §3, as amended by Jeremy on 16 Dec 2026, says **SELECT / INSERT / UPDATE: `can_work(client_slug)`;
 INSERT, and UPDATE as the row ends up, also require `client_slug IS NOT NULL`; no DELETE.** The owner
 syncs and imports every venue's counts; an auditor only their own venue's.
@@ -895,6 +895,33 @@ the lock was on is still on the phone: sync it again after the rollback.
 **After B5.4, older verify files report `ap_mobile_counts` as changed, by design:**
 - `sql/b5-3-verify.sql` fails checks 23, 24 and 25;
 - `sql/r105-verify.sql` fails checks 21 and 22 (its header expects this once B5.4 has run).
+
+**Applied live and verified, 16 Dec 2026 (Jeremy, about 04:45 NZDT):**
+- **Lock:** "B5.4 ap_mobile_counts locked | 2 | 0 untagged | venue_insert (INSERT); venue_read
+  (SELECT); venue_update (UPDATE) | on". The file was byte-identical to `2fab406`, and the
+  destructive-operation warning was confirmed.
+- **Verify:** all 21 checks ok.
+- **L1 (desktop):** signed in, no banner, and Download backup completes.
+- **L2 (desktop console):** `read: true 200 1 | re-saved: true 200 | same row: true | unchanged:
+  true`. The owner's read, and the request a phone's re-sync sends, both pass the policies and change
+  nothing.
+- **L3 (a stranger), run by Claude** (read-only, the publishable key alone, at 15 Dec 15:52:44 UTC,
+  16 Dec 04:52 NZDT): `401` and `42501` "permission denied for table ap_mobile_counts".
+  - Before the lock, Claude's last read with the publishable key alone (15 Dec 14:39 UTC) answered
+    `200` with both rows. That was a wider read, not L3's exact request.
+  - The same probe: `ap_products`, `ap_batches` and `ap_master_products` still `401`;
+    `ap_clients` and `ap_audit_sessions` still `200` (open until B5.5 and B5.6).
+- **L4 (a phone sync): pending.** Not run, on purpose: Jeremy's next real **Accept & sync** is the
+  check.
+  - It is a real count, so there is no test row to delete.
+  - Expect "✓ Synced to cloud — enter code AP-#### on desktop". That is the INSERT through
+    `ap_mobile_counts_venue_insert`, the one app request no live check has sent yet. L2 already sent
+    the re-sync's update.
+  - "Not synced — the server refused it (HTTP 403)" means the count is still on the phone: send
+    Claude the message.
+
+**B5.4 is done:** lock, verify 21/21, stranger `401`, and the owner's read and update through the
+policies. Until L4 passes, the phone's first sync through the lock is tested only in the harness.
 
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of
