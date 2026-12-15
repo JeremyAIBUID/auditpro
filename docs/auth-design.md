@@ -86,7 +86,7 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **written and harness-tested 15 Dec 2026; committed, NOT run** ("B5.3 — lock `ap_master_products`", below). |
 | **B6** | Close-out. |
 
 **Status as of 15 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1 and B5.2 are done. B3a (r102, desktop sign-in) went live on
@@ -99,7 +99,8 @@ step) is live: its SQL was applied 10 Dec 2026, the app was pushed the same day,
 passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite and does "Before B5.4"
 step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). B5.2
 (`ap_batches`, owner only) was applied live and verified on 15 Dec 2026, and its owner-save check passed
-on r106 the same day (below). Next is B5.3, then B5.4–B5.6, one table at a time. The plan fixes only that `ap_mobile_counts` is B5.4 and `ap_clients` is last (B5.6). B5.4 also waits for the rest of "Before B5.4" below.**
+on r106 the same day (below). B5.3 (`ap_master_products`, read: staff, write: owner) is written and
+harness-tested, NOT run yet (below). Then B5.4–B5.6, one table at a time. The plan fixes only that `ap_mobile_counts` is B5.4 and `ap_clients` is last (B5.6). B5.4 also waits for the rest of "Before B5.4" below.**
 
 ### B5.1 — lock `ap_products` (written 14 Dec 2026; applied live and verified 15 Dec 2026)
 §3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
@@ -410,6 +411,193 @@ B5.2, so there is nothing to revert first. Row 1, if L2 saved it, stays. After B
   out of both builds and builds each statement from the URL that code sends. Before passing r106,
   it reproduces the live 400 under r105. Later B5 harnesses should do the same.
 
+### B5.3 — lock `ap_master_products` (written 15 Dec 2026; committed, NOT run)
+§3 says **SELECT: `is_staff()`. Writes: `is_owner()`.** The owner and every auditor read the shared
+catalogue, and only the owner writes it.
+
+**Why `ap_master_products` third:** Jeremy's pick on 15 Dec 2026, of the two tables the plan
+leaves unordered (the other is `ap_audit_sessions`). The apps use it in only three ways (below),
+and today the only login is the owner's.
+
+**§6 note 3, decided by Jeremy on 15 Dec 2026: master writes stay OWNER-ONLY.**
+- **The accepted consequence:** an auditor's density or product edit stays in that venue's own
+  products and does not reach master. Today the desktop says so only with a console warning
+  (`Master catalogue save status: http 403`).
+- **Before any auditor is invited,** the app must show a visible message when a master save is
+  refused, not just a console warning. This is now on the pre-invite gate (§4, "A separate gate
+  comes before inviting anyone else"), next to stripping the commercial fields from master.
+
+**Files:** `sql/b5-3-lock-ap-master-products.sql`, `b5-3-verify.sql` (21 checks),
+`b5-3-rollback.sql`.
+- **What it does** (one transaction):
+  - drops the allow-all policy `public_all`;
+  - REVOKEs ALL from `anon`, TRUNCATE and MAINTAIN (Postgres 17+) included;
+  - leaves `authenticated` only SELECT, INSERT and UPDATE, which is what the apps use. DELETE,
+    TRUNCATE, REFERENCES, TRIGGER and MAINTAIN are revoked. Neither app deletes a master row;
+  - adds THREE policies, all PERMISSIVE and TO `authenticated`, in B1's style:
+    - `ap_master_products_staff_read`: FOR SELECT, USING `(select private.is_staff())`;
+    - `ap_master_products_owner_insert`: FOR INSERT, WITH CHECK `(select private.is_owner())`;
+    - `ap_master_products_owner_update`: FOR UPDATE, USING and WITH CHECK
+      `(select private.is_owner())`.
+
+    There is no DELETE policy. With DELETE revoked, no login deletes a master row through the API,
+    the owner's included. The owner can still delete one in the Table Editor.
+- **What each caller gets afterwards** (measured with the real app code, below):
+  - **the owner:**
+    - the desktop load, the backup and the phone's connect read all work;
+    - every master save works: a new product inserts a row (its id comes from the table's
+      counter), and an existing one updates its own row, found by slug;
+    - DELETE and TRUNCATE are refused, and neither app sends one;
+  - **an auditor:**
+    - reads the whole catalogue, on the desktop and the phone;
+    - every master save is refused with `403`. The desktop logs
+      `Master catalogue save status: http 403` and keeps the change only in that page and in the
+      venue's own products: the accepted consequence above. Nobody is signed out;
+  - **a client member, or a login with no profile:**
+    - reads an empty list (`200`, not an error). The desktop merges no master density.
+    - The phone keeps the venue's own densities, and does **not** show its amber
+      "Master densities did not load" banner: that shows only when the read fails.
+    - Every write is refused with `403`.
+    - Neither kind of login has work in the apps today, and B5.6 will close `ap_clients` to them;
+  - **`anon`:** every request is refused (`401`);
+  - **`service_role` and the table owner:** unchanged.
+- **The guard** refuses, changing nothing, unless:
+  - the table is exactly as B1 recorded it, the same test as B5.1's and B5.2's;
+  - `private.is_owner()` and `private.is_staff()` both exist, are SECURITY DEFINER, and
+    `authenticated` may run them;
+  - at least one login is marked owner.
+- **Before committing, the file proves:**
+  - RLS is on;
+  - exactly the three policies are there, compared with spaces and case ignored;
+  - nothing is granted to `anon` or PUBLIC, on the table or a column;
+  - `authenticated` holds exactly INSERT, SELECT and UPDATE, from the owner;
+  - what each role can really do, counting inherited roles.
+
+  Any doubt raises, and the whole file rolls back.
+
+**Why it is safe (measured 15 Dec 2026):**
+- **What the apps send, derived from their real code** (the harness ran it and recorded every
+  request; nothing was transcribed). Exactly three request shapes reach the table, and each carries
+  the signed-in login's token:
+  - **desktop** `GET ?order=id.asc`, sent twice:
+    - by `dbLoadAll`. A failure there is silent: the load goes on without master densities;
+    - by the backup, which is owner-only already;
+  - **desktop** `POST ?on_conflict=slug&select=slug` with `resolution=merge-duplicates`: the one
+    master save, `addToMasterCatalogue`. It is called by:
+    - `saveProduct` (an edit, and a new product);
+    - invoice import (`applyInvoiceToProducts`, twice);
+    - `confirmNewBarcodeProduct`;
+  - **phone** `GET ?select=slug,data`: `loadProductsFromSupabase`, when it connects to a venue.
+
+  The phone has no master writer. The Worker does not touch the table.
+- **Live, read-only, with the publishable key alone (15 Dec 2026):**
+  - 66 rows, ids 13 to 5890; every slug is set and unique; the newest `updated_at` is 27 Aug 2026;
+  - every one of the 25,320 numbers in the rows' data prints back identically in a browser. So
+    live check L2's re-save changes no stored value;
+  - the default on the `id` column cannot be read: the API's schema answer needs a secret key. So
+    the harness runs both possibilities, a serial id (as the desktop's bootstrap SQL defines it) and
+    an identity id. Verify check 15 covers both.
+- **The only login is the owner's** (B1: `owner_logins` 1), so nothing either app does changes.
+- **An r101 phone**, which sends the key as its bearer, would lose master densities and fall back to
+  the venue's own. Every phone should be on r105 anyway ("Before B5.4").
+
+**Harness** (scratchpad `b53/`, PGlite; Postgres 19, plus a text-substituted run of the pre-17
+branch): **267 / 267**.
+- **The fixture is the live state:**
+  - B1's real helpers, the real B5.1 and B5.2 locks, and row 1 in `ap_batches`;
+  - an owner, an auditor, a client member, and a login with no profile.
+- **Every app request comes from the real code** of desktop r106 and phone r105:
+  - `DB`, `dbLoadAll`, `addToMasterCatalogue`, `fetchBackupTables`, `loadProductsFromSupabase` and
+    both apps' request door (`sbFetch` → `sbHeaders`) are lifted out with `acorn` and run in a
+    node `vm`;
+  - only `fetch` is replaced, by a translator that runs each request as PostgREST does: one
+    transaction, `SET LOCAL ROLE`, and the token's claims;
+  - the census above is the list of requests that code sent.
+- **Negative control:** before the lock, the verify fails exactly checks 2–6, `b5-2-verify.sql`
+  passes all 18, a stranger reads the table (`200`), and an auditor's master save lands.
+- **After the lock:** the verify passes all 21. Each login gets what is listed above, through the
+  real code:
+  - the owner's load runs the density merge, a new product inserts, an existing one updates by
+    slug, and the backup reads every table;
+  - the auditor reads, and both of its saves (insert and update) are refused `403`, with the table
+    unchanged;
+  - the client member and the no-profile login read an empty list, and their saves are refused;
+  - `anon` is refused on GET, POST, PATCH and DELETE (`401`);
+  - TRUNCATE is refused for every login and `anon`, and a `403` never signs anyone out;
+  - the three still-open tables stay open, `ap_products` stays refused, and `ap_batches` stays
+    owner-only.
+- **The live-check lines below are the ones the harness runs**, and it checks that this file
+  carries them exactly.
+- **A whole-catalog diff is derived, not listed:**
+  - only the table's access list, its policies and three comments changed;
+  - 13 access-list entries were removed: `anon`'s 8, and `authenticated`'s DELETE, MAINTAIN,
+    REFERENCES, TRIGGER and TRUNCATE. None were added;
+  - one policy was removed, and the three were added.
+- **The older verify files, measured on the locked state:**
+  - `b5-2-verify.sql` now fails exactly 22, 23 and 24;
+  - `b1-verify.sql` and `b5-1-verify.sql`: checks 21, 22 and 23, which already fail since B5.1 and
+    B5.2, now also name `ap_master_products`.
+- **The rollback** gives back the exact pre-state; a row saved after the lock stays. A second run
+  of either file refuses and changes nothing.
+- **Refusals:**
+  - 24 wrong pre-states are refused, among them each helper missing, not SECURITY DEFINER, or not
+    runnable by `authenticated`;
+  - roles through which `anon` or `authenticated` would inherit too much are caught by the proof;
+  - the rollback refuses 10 wrong states.
+- **39 verify mutations** each fail exactly the check they should. Check 15 is also tested against
+  reality: with the counter closed to `authenticated`, the owner's insert really fails, and an
+  identity id needs no privilege at all.
+- **33 / 33 mutants of the three files caught.** Among them:
+  - in the lock: no REVOKE, `authenticated` keeping DELETE/TRUNCATE or MAINTAIN, no DROP POLICY,
+    each policy widened or narrowed (the read owner-only or `true`, the insert open to staff, the
+    update's USING or WITH CHECK loosened, TO public), a policy missing, each guard removed, no
+    proof before commit;
+  - in the rollback: no MAINTAIN or no DELETE given back, the policy not permissive, a B5.3 policy
+    left in place, the guard removed or loosened;
+  - seven weakened verify checks.
+
+**Run (Jeremy), in this order:**
+1. SQL Editor → paste `sql/b5-3-lock-ap-master-products.sql` whole → Run. Supabase may warn about a
+   destructive operation (the DROP POLICY); confirm. Expect one row:
+   - `result`: B5.3 ap_master_products locked;
+   - `rows` 66 (more if products were added since 15 Dec);
+   - `policies`: `ap_master_products_owner_insert (INSERT); ap_master_products_owner_update (UPDATE);
+     ap_master_products_staff_read (SELECT)`;
+   - `rls` on, `anon_privileges` none, `authenticated_privileges` `INSERT,SELECT,UPDATE`;
+   - `owner_logins` 1, `readers` 1.
+
+   A red "B5.3 NOT APPLIED" means nothing changed: send it to Claude.
+2. Paste `sql/b5-3-verify.sql` → Run → "all 21 checks ok".
+3. **The live checks.** None of them leaves anything behind:
+   - L1. **Desktop:** hard refresh. Still signed in, no red banner, and Products lists the
+     catalogue. In the console, `masterProducts.length` should print 66 (or the current count).
+   - L2. **Desktop console: the owner's master save.** The line re-saves the first master row
+     exactly as it reads it, through `DB.upsertResult`, the request every master save sends. It
+     then reads the row back. Expect
+     `saved: true 201 | same row: true | data unchanged: true | updated_at unchanged: true`
+     (the number may read 200; any 2xx is a success):
+     ```js
+     (async () => { const m = (await DB.getResult('ap_master_products', '?order=id.asc&limit=1')).rows[0]; const r = await DB.upsertResult('ap_master_products', { slug: m.slug, data: m.data }); const b = (await DB.getResult('ap_master_products', '?slug=eq.' + encodeURIComponent(m.slug))).rows[0]; console.log('saved:', r.ok, r.status, '| same row:', b.id === m.id, '| data unchanged:', JSON.stringify(b.data) === JSON.stringify(m.data), '| updated_at unchanged:', b.updated_at === m.updated_at); })();
+     ```
+     `true` proves the owner's write through the policies (the update path) and the owner's read.
+     Nothing changes: the data goes back as it came, and the probe above found that no number in
+     the table changes on the way.
+   - L3. **A stranger is refused:** the publishable key alone. Expect `401` and
+     `permission denied for table ap_master_products` (code `42501`). Before B5.3 it answers `200`
+     and `[{"id":13}]`. Claude can run the same read-only check from here.
+     ```js
+     const r = await fetch(SUPABASE_CONFIG.url + '/rest/v1/ap_master_products?select=id&limit=1', { headers: { apikey: SUPABASE_CONFIG.key } }); console.log(r.status, await r.text());
+     ```
+   - L4. **Phone:** open the app and connect to 1 Up Sports Bar. The products load, product search
+     works, and there is no amber "Master densities did not load" banner.
+   - **Not checked live: the insert path** (a new product's first master save). A live test would
+     leave a row that no login can delete through the API. The harness covers it. Your next real
+     new product exercises it: if the desktop console then shows
+     `Master catalogue save status: http 403`, tell Claude.
+
+**Roll back:** SQL Editor → `sql/b5-3-rollback.sql` → "B5.3 rolled back". No app change goes with
+B5.3, so there is nothing to revert first. Rows saved after the lock stay.
+
 ### Before B5.4 (locking `ap_mobile_counts`)
 In this order, each one confirmed before the next:
 1. **r104 is live, and EVERY phone in use runs it.** Each phone should show
@@ -572,6 +760,9 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
 **A separate gate comes before inviting anyone else:**
 
 - strip the commercial fields from the master catalogue;
+- show a visible message when a master save is refused, not just a console warning. Since B5.3,
+  master writes are owner-only (§6 note 3, decided 15 Dec 2026), so an auditor's density or product
+  edit stays in the venue's own products and never reaches master;
 - an escaping/injection pass;
 - make the backup owner-only;
 - decide how clients get published reports.
@@ -612,6 +803,9 @@ baseline and ran r101's real request shapes against them.
    `addToMasterCatalogue` (density edits from `saveProduct` and invoice import). r101 only
    `console.warn`s on that failure, so an auditor's density correction would silently never reach
    master. The fix needs an app change, or a deliberate acceptance.
+   **Decided by Jeremy, 15 Dec 2026 (B5.3): the deliberate acceptance.** Master writes stay
+   owner-only. An auditor's edit stays in the venue's own products. Before any auditor is invited,
+   the app must show a visible message when a master save is refused (the pre-invite gate, §4).
 4. **Under §3, `anon` gets nothing.** Every r101 request fails once its table is locked, so B3
    sign-in, and every device actually running it (desktop r102 = B3a, phone r104 = B3b), must come
    before each B5 step.
