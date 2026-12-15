@@ -249,6 +249,12 @@ Small jobs, done by hand. Remove an item once it is done and checked.
    15 Dec 2026). The fix should drop the batch from `batches` and save the list with
    `dbSaveBatches()`: every batch lives in row 1, and since B5.2 `authenticated` has no DELETE on
    `ap_batches`.
+3. **Make the repo private, later. No action now.** Jeremy decided on 16 Dec 2026 that the repo
+   stays PUBLIC for now. GitHub Free turns off Pages for a private repo, which would take both apps
+   offline. The plan is to upgrade to GitHub Pro first, then switch the repo to private; Pages keeps
+   working on Pro. Until then every public-repo rule stands: no venue-data backups and no key values
+   in the repo. Going private later will not unpublish what was already public: existing clones and
+   forks keep the history (Security item 2).
 
 ---
 
