@@ -66,13 +66,31 @@ allow-all policies until B5 locks them one at a time.
 | `ap_clients` | SELECT / UPDATE: `can_work(slug)`. INSERT / DELETE: `is_owner()` |
 | `ap_audit_sessions` | SELECT / INSERT / UPDATE: `can_work(client_slug)`. DELETE: `is_owner()` |
 | `ap_master_products` | SELECT: `is_staff()`. Writes: `is_owner()` |
-| `ap_mobile_counts` | all operations: `can_work(client_slug)`. INSERT also requires `client_slug IS NOT NULL` |
+| `ap_mobile_counts` | SELECT / INSERT / UPDATE: `can_work(client_slug)`. INSERT, and UPDATE as the row ends up, also require `client_slug IS NOT NULL`. **No DELETE.** (Amended by Jeremy, 16 Dec 2026: see below.) |
 | `ap_batches` | owner only |
 | `ap_products` | deny all (legacy) |
 | `ap_profiles` / `ap_memberships` | read your own rows, or the owner reads all. Writes only via the SQL Editor. (B1 creates these two tables already with exactly this.) |
 
 No existing table has a client policy. A client membership is useful only once
 `ap_published_reports` exists.
+
+**`ap_mobile_counts`, amended by Jeremy on 16 Dec 2026 (B5.4).** The row first read "all operations:
+`can_work(client_slug)`. INSERT also requires `client_slug IS NOT NULL`". Two changes:
+1. **No DELETE.** There is no DELETE policy, and `authenticated` has no DELETE privilege, so no login
+   deletes a count through the API, the owner's included.
+   - Why: a count row is the only copy of a count as it was counted. The August `AP-3128` CSV was
+     lost to an overwrite, and no backup held it.
+   - Under the first wording, an auditor could have deleted their venue's counts.
+   - No app deletes a count. Test rows are deleted in the Table Editor, which row security does not
+     affect.
+2. **An update must leave the count tagged.** The UPDATE policy's WITH CHECK is
+   `client_slug IS NOT NULL AND can_work(client_slug)`.
+   - Why: `can_work(NULL)` is true for the owner, so without it the owner could untag a count with an
+     update. Since r105 an untagged count cannot be imported into any venue, and only the owner can
+     see it.
+   - No app sends `client_slug` in an update, so neither app is affected.
+   - A venue delete still untags that venue's counts. The foreign key's `ON DELETE SET NULL` does it,
+     and row security does not apply to it (tested in B5.4, §4).
 
 ## 4. Build plan
 
@@ -86,10 +104,10 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **written and harness-tested 16 Dec 2026, NOT run** ("B5.4 — lock `ap_mobile_counts`", below). |
 | **B6** | Close-out. |
 
-**Status as of 15 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1, B5.2 and B5.3 are done. B3a (r102, desktop sign-in) went live on
+**Status as of 16 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1, B5.2 and B5.3 are done. B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -100,7 +118,7 @@ passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite
 step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). B5.2
 (`ap_batches`, owner only) was applied live and verified on 15 Dec 2026, and its owner-save check passed
 on r106 the same day (below). B5.3 (`ap_master_products`, read: staff, write: owner) was applied live
-and verified on 15 Dec 2026 (below). Next is B5.4–B5.6, one table at a time. The plan fixes only that `ap_mobile_counts` is B5.4 and `ap_clients` is last (B5.6). B5.4 also waits for the rest of "Before B5.4" below.**
+and verified on 15 Dec 2026 (below). B5.4 (`ap_mobile_counts`) is written and harness-tested (16 Dec 2026) but NOT run; every step of "Before B5.4" below is now met. Then B5.5 and B5.6, one table at a time (`ap_clients` is last).**
 
 ### B5.1 — lock `ap_products` (written 14 Dec 2026; applied live and verified 15 Dec 2026)
 §3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
@@ -624,7 +642,9 @@ In this order, each one confirmed before the next:
    `3.8-2026-06-10-r104`, be signed in, and have synced one count that arrived tagged. A phone
    still on r101 sends no token and no `client_slug`, so §3's policy refuses its every write
    (§6 notes 2 and 4). **r104 live since 30 Nov 2026; Jeremy's phone verified 9 Dec 2026** (AP-3128,
-   tagged, below). Any other phone in use still needs the same check.
+   tagged, below). **Closed 16 Dec 2026:** Jeremy confirmed that only his phone has ever counted for
+   1 Up Sports Bar, and that it has run r105 since 10–11 Dec (confirmed 11 Dec). There is no other
+   phone to check.
 2. **Then remove the desktop's `client_slug IS NULL` import fallback** in `importByCode` (the
    comment above it still says "REMOVE … in B3b (r103)"). While it exists, an untagged count can be
    imported into any venue by its code. That includes counts untagged by a venue delete (§6 note 7).
@@ -632,15 +652,249 @@ In this order, each one confirmed before the next:
    that day (read-only: 2 rows, both tagged). This makes step 1's "any other phone" check urgent:
    once r105 is live, a count from a phone still on r101 arrives untagged, and the desktop answers
    "not found" for its code. The count is not lost (it is on the server, and on the phone).
-3. Then B5.4 itself, with the TRUNCATE revoke (§6 note 1).
+3. Then B5.4 itself, with the TRUNCATE revoke (§6 note 1): written 16 Dec 2026 (below).
 
 Not an auth prerequisite, but strongly advised before B5.4: **every phone on r105.** B5.4's
 per-venue policy does not stop an r104 phone from overwriting its own venue's older count by code.
-Only r105 does that.
+Only r105 does that. **Met:** the one phone in use has run r105 since 10–11 Dec (step 1).
 
 r104 also fixed the desktop's delete-venue box (r103), which showed the venue name in CAPITALS: a
 global `label` rule uppercased it, while the typed match is case-sensitive. That is the only desktop
 change in r104.
+
+### B5.4 — lock `ap_mobile_counts` (written 16 Dec 2026; NOT run)
+§3, as amended by Jeremy on 16 Dec 2026, says **SELECT / INSERT / UPDATE: `can_work(client_slug)`;
+INSERT, and UPDATE as the row ends up, also require `client_slug IS NOT NULL`; no DELETE.** The owner
+syncs and imports every venue's counts; an auditor only their own venue's.
+
+**Why now:** the plan fixes `ap_mobile_counts` as B5.4. Every step of "Before B5.4" above is met:
+- every phone in use runs r105 (Jeremy, 16 Dec 2026: only his phone has ever counted for 1 Up);
+- the desktop's untagged import fallback is gone (r105);
+- the TRUNCATE revoke is part of this file.
+
+**Jeremy's decisions, 16 Dec 2026:** the policies proposed in B5.4's read-only Step 1, including two
+changes to §3 as first written (both recorded in §3):
+- no DELETE policy, and DELETE revoked from `authenticated`;
+- an update must leave the count tagged, as well as at a venue the login works at.
+
+**Files:** `sql/b5-4-lock-ap-mobile-counts.sql`, `b5-4-verify.sql` (21 checks), `b5-4-rollback.sql`.
+- **What it does** (one transaction):
+  - drops the allow-all policy `allow all`;
+  - REVOKEs ALL from `anon`, TRUNCATE and MAINTAIN (Postgres 17+) included;
+  - leaves `authenticated` only SELECT, INSERT and UPDATE, which is what the apps use. DELETE,
+    TRUNCATE, REFERENCES, TRIGGER and MAINTAIN are revoked;
+  - adds THREE policies, all PERMISSIVE and TO `authenticated`, each calling B1's
+    `private.can_work`:
+    - `ap_mobile_counts_venue_read`: FOR SELECT, USING `private.can_work(client_slug)`;
+    - `ap_mobile_counts_venue_insert`: FOR INSERT, WITH CHECK
+      `client_slug is not null and private.can_work(client_slug)`;
+    - `ap_mobile_counts_venue_update`: FOR UPDATE, USING `private.can_work(client_slug)`, WITH CHECK
+      `client_slug is not null and private.can_work(client_slug)`.
+
+    `can_work` reads the row's own venue, so it is not wrapped in `(select …)` as B5.2's and B5.3's
+    tests are: it is asked once per row, which costs nothing at this table's size.
+- **What each caller gets afterwards** (measured with the real app code, below):
+  - **the owner:**
+    - every phone path works: a first sync inserts, a re-sync updates the count's own row, and both
+      "code already taken" paths behave as in r105;
+    - the desktop's Import by code and the backup read every venue's counts, untagged ones included;
+    - an untag, an untagged insert, a DELETE and TRUNCATE are all refused. The owner CAN move a
+      count to another venue (it works at every venue); no app sends that;
+  - **an auditor of the venue:**
+    - syncs and imports that venue's counts, through every phone path;
+    - sees no other venue's count. A code held by another venue's count still answers "duplicate"
+      (`409`), so the phone takes a fresh code, as r105 does for any taken code. That reveals only
+      that the code exists;
+    - cannot move a count to another venue, untag it, delete it or truncate the table;
+  - **an auditor of another venue, a client member, or a login with no profile:**
+    - Accept & sync is refused with `403`. The phone says "Not synced — the server refused it
+      (HTTP 403)", and the count stays on the phone, with the same lines and code. Download CSV still
+      works. Nobody is signed out;
+    - even a code that is taken answers `403`, not `409`: the policy is checked first, so the refusal
+      gives no hint that the code exists;
+    - Import by code answers "not found" (the read is allowed, and returns no row);
+  - **`anon`:** every request is refused (`401`);
+  - **`service_role` and the table owner** (the Table Editor): unchanged.
+- **A venue delete still untags that venue's counts.** The desktop's Delete venue deletes only the
+  `ap_clients` row. The foreign key's `ON DELETE SET NULL` then clears `client_slug` on that venue's
+  counts. The database carries that out itself, and row security does not apply to it, so the "stays
+  tagged" rule does not block it. The count is kept, only the owner sees it, and the backup still
+  carries it (§6 note 7).
+- **The guard** refuses, changing nothing, unless:
+  - the table is exactly as B1 recorded it, the same test as B5.1–B5.3;
+  - `client_slug` is there with B1's foreign key (`ON UPDATE CASCADE ON DELETE SET NULL`), and
+    `count_id` is there (r105's SQL);
+  - `private.can_work(text)` exists, is SECURITY DEFINER, and `authenticated` may run it;
+  - at least one login is marked owner.
+- **Before committing, the file proves:**
+  - RLS is on;
+  - exactly the three policies are there, compared with spaces and case ignored;
+  - nothing is granted to `anon` or PUBLIC, on the table or a column;
+  - `authenticated` holds exactly INSERT, SELECT and UPDATE, from the owner;
+  - what each role can really do, counting inherited roles.
+
+  Any doubt raises, and the whole file rolls back.
+
+**Why it is safe (measured 15–16 Dec 2026):**
+- **What the apps send, derived from their real code** (Step 1, and again in the harness, which runs
+  that code and records every request). Exactly four request shapes reach the table, and each carries
+  the signed-in login's token:
+  - **phone** `POST ?select=code,count_id`, the count with its venue tag and `count_id`, by
+    `pushCountToSupabase`. It is called by Accept & sync (`acceptAndSync`) and by Sync with a typed
+    code (`syncWithCode`);
+  - **phone** `PATCH ?count_id=eq.<id>&client_slug=eq.<venue>&select=code,count_id`, only after a
+    duplicate code. Its body carries neither `client_slug` nor `count_id`, so the "stays tagged" rule
+    cannot refuse it;
+  - **desktop** `GET ?code=eq.<code>&client_slug=eq.<venue>&order=created_at.desc.nullslast&limit=1&select=*`:
+    Import by code;
+  - **desktop** `GET ?order=id.asc`: the backup, which is owner-only already.
+
+  Nothing in either app deletes a count. A signed-out phone sends nothing. The Worker does not touch
+  the table.
+- **Live, read-only, with the publishable key alone (15 Dec 2026, 14:39 UTC):**
+  - 2 rows: `AP-5723` (id 24, 88 lines, 24 Jul 2026) and `AP-3128` (id 25, 1 line, 8 Dec 2026,
+    21:16:22 UTC);
+  - both are tagged `c_1775024388916` and have their own `count_id`;
+  - no row is untagged or names a missing venue, and no code repeats.
+- **The only login is the owner's** (B1: `owner_logins` 1), so nothing either app does changes.
+- **The `id` column's default cannot be read** with the publishable key, so the harness runs both
+  possibilities, a serial id and an identity id. Verify check 14 covers both.
+
+**Harness** (scratchpad `b54/`, PGlite; Postgres 19, plus a text-substituted run of the pre-17
+branch): **357/357 checks passed**.
+- **The fixture is the live state:**
+  - B1's real helpers and its real `client_slug` column, foreign key and index;
+  - r105's real SQL, run whole;
+  - the real B5.1, B5.2 and B5.3 locks, and row 1 in `ap_batches`;
+  - the two live counts (ids 24 and 25, with their dates);
+  - two more venues, each with one count and one auditor;
+  - an owner, an auditor of 1 Up, a client member of 1 Up, and a login with no profile.
+- **Every app request comes from the real code** of phone r105 and desktop r106:
+  - lifted out with `acorn` and run in a node `vm`: `acceptAndSync`, `syncWithCode`,
+    `pushCountToSupabase`, `importByCode`, `confirmDeleteVenue`, `fetchBackupTables`, and both apps'
+    request door;
+  - only `fetch` is replaced, by a translator that runs each request as PostgREST does: one
+    transaction, `SET LOCAL ROLE`, and the token's claims;
+  - the census above is the list of requests that code sent.
+- **Negative control:** before the lock:
+  - the verify fails exactly checks 2–6, and `b5-3-verify.sql` and `r105-verify.sql` pass in full;
+  - a stranger reads the table (`200`);
+  - an auditor of another venue syncs a count tagged 1 Up, a client member imports one, and the
+    owner can untag one.
+
+  So the lock is what stops each of these.
+- **After the lock:** the verify passes all 21. Each login gets what is listed above, through the
+  real code. For the owner and for an auditor of 1 Up, each of these works:
+  - the first sync;
+  - a re-sync after an edit;
+  - a re-sync through the typed-code box;
+  - a phone-made code that an older count holds (a fresh code; the older count untouched);
+  - a typed code that another count holds (refused, both rows untouched, the phone's code
+    restored), with and without an earlier sync of this count;
+  - Import by code;
+  - a re-import question, where Cancel changes nothing.
+
+  The other three logins are refused `403` with the count kept on the phone. Their import finds
+  nothing.
+- **Delete venue, run through the real desktop code with the lock on:**
+  - one DELETE to `ap_clients`;
+  - the venue's count is kept and untagged, and its memberships are gone;
+  - the owner's backup still carries the count, and no other login sees it;
+  - Import by code answers "not found";
+  - the verify still passes.
+
+  This was run twice: with the table owned by a superuser, and by an ordinary role with no
+  BYPASSRLS.
+- **The id counter:** with an identity id, the owner's first sync needs no sequence privilege. With
+  a serial id closed to `authenticated`, the first sync really fails and check 14 fails.
+- **A whole-catalog diff is derived, not listed:**
+  - only the table's access list, its policies and three comments changed;
+  - 13 access-list entries were removed: `anon`'s 8, and `authenticated`'s DELETE, MAINTAIN,
+    REFERENCES, TRIGGER and TRUNCATE. None were added;
+  - one policy was removed, and the three were added;
+  - the columns, constraints, index and rows are unchanged.
+- **The older verify files, measured on the locked state:**
+  - `b5-3-verify.sql` now fails exactly 23, 24 and 25 (its "three still open" checks);
+  - `r105-verify.sql` now fails exactly 21 and 22 (its "until B5.4" checks);
+  - `b5-2-verify.sql` checks 22–24, and `b1-verify.sql` and `b5-1-verify.sql` checks 21–23, already
+    fail since B5.1–B5.3. They now also name `ap_mobile_counts`.
+- **The rollback** gives back the exact pre-state, and every older verify file reads as before. A
+  count synced under the lock stays. A count refused under the lock syncs once the lock is rolled
+  back. A second run of either file refuses and changes nothing.
+- **Refusals:**
+  - 25 wrong pre-states are refused. Among them: the venue key changed to delete counts with the
+    venue, `count_id` missing, and `can_work` missing, not SECURITY DEFINER, or not runnable by
+    `authenticated`;
+  - roles through which `anon` or `authenticated` would inherit too much are caught by the proof;
+  - the rollback refuses 12 wrong states, among them a DELETE policy added and the "stays tagged"
+    test removed.
+- **41 verify mutations** each fail exactly the check they should.
+- **44/44 mutants of the three files caught.** Among them:
+  - in the lock: each policy widened (the read open to all staff or `true`, the insert or the update
+    no longer requiring a tag, the update's USING `true`, TO public), a policy missing, a DELETE
+    policy added, `authenticated` keeping DELETE, TRUNCATE or MAINTAIN, no REVOKE, no DROP POLICY,
+    each guard removed, no proof before commit;
+  - in the rollback: no MAINTAIN, TRUNCATE or DELETE given back, the policy not permissive or not
+    TO public, a B5.4 policy left in place, the guard removed or loosened;
+  - ten weakened verify checks.
+
+**Run (Jeremy), in this order:**
+1. SQL Editor → paste `sql/b5-4-lock-ap-mobile-counts.sql` whole → Run. Supabase may warn about a
+   destructive operation (the DROP POLICY); confirm. Expect one row:
+   - `result`: B5.4 ap_mobile_counts locked;
+   - `rows` 2 (more if counts were synced since 15 Dec), `untagged` 0;
+   - `policies`: `ap_mobile_counts_venue_insert (INSERT); ap_mobile_counts_venue_read (SELECT);
+     ap_mobile_counts_venue_update (UPDATE)`;
+   - `rls` on, `anon_privileges` none, `authenticated_privileges` `INSERT,SELECT,UPDATE`;
+   - `owner_logins` 1.
+
+   A red "B5.4 NOT APPLIED" means nothing changed: send it to Claude.
+2. Paste `sql/b5-4-verify.sql` → Run → "all 21 checks ok".
+3. **The live checks.** L1–L3 leave nothing behind. L4 leaves one test row, which you delete.
+   - L1. **Desktop:** hard refresh. Still signed in, no red banner. Then Finalise audit →
+     **Download backup**: it completes. It reads every table, `ap_mobile_counts` included, and one
+     refused table would refuse the whole export. The file is saved on your computer; nothing changes
+     on the server.
+   - L2. **Desktop console: the owner's read and write through the policies.** The line reads
+     `AP-3128` exactly as Import by code asks for it. It then saves it back unchanged, through the
+     request a phone's re-sync sends: an update by its `count_id` at its venue. Last, it reads it
+     again. Expect `read: true 200 1 | re-saved: true 200 | same row: true | unchanged: true` (any
+     2xx is a success):
+     ```js
+     (async () => { const S = 'c_1775024388916'; const g = await DB.getResult('ap_mobile_counts', '?code=eq.AP-3128&client_slug=eq.' + S + '&order=created_at.desc.nullslast&limit=1&select=*'); const m = g.rows[0]; const p = await DB.patchResult('ap_mobile_counts', '?count_id=eq.' + m.count_id + '&client_slug=eq.' + S, { code: m.code, client: m.client, csv_data: m.csv_data, created_at: m.created_at, lines: m.lines }); const b = (await DB.getResult('ap_mobile_counts', '?count_id=eq.' + m.count_id + '&select=*')).rows[0]; console.log('read:', g.ok, g.status, g.rows.length, '| re-saved:', p.ok, p.status, '| same row:', b.id === m.id, '| unchanged:', JSON.stringify(b) === JSON.stringify(m)); })();
+     ```
+     Nothing changes: every value goes back as it came, and the table has no "updated" column. You
+     can also run it once BEFORE step 1: it prints the same line, which shows the lock changed
+     nothing for you.
+   - L3. **A stranger is refused:** the publishable key alone. Expect `401` and
+     `permission denied for table ap_mobile_counts` (code `42501`). Before B5.4 it answers `200`
+     and `[{"id":24}]`. Claude can run the same read-only check from here.
+     ```js
+     const r = await fetch(SUPABASE_CONFIG.url + '/rest/v1/ap_mobile_counts?select=id&limit=1', { headers: { apikey: SUPABASE_CONFIG.key } }); console.log(r.status, await r.text());
+     ```
+   - L4. **Phone: the sync itself (optional; it leaves one row, which you delete).** Skip it if the
+     phone holds a count you still need: your next real Accept & sync is then the check.
+     1. On the phone, connected to 1 Up Sports Bar, count one line: any product, quantity 1.
+     2. Review → **Accept & sync**. Expect "✓ Synced to cloud — enter code AP-#### on desktop".
+        Write the code down.
+     3. On the same screen, under "— or enter code manually —", type that same code → **Sync**.
+        Expect "✓ Re-synced — this count's earlier sync was updated". That is the update path.
+     4. Do NOT import it on the desktop.
+     5. Supabase → Table Editor → `ap_mobile_counts` → the row with that code (`client_slug`
+        `c_1775024388916`, `lines` 1) → delete that one row. Leave `AP-5723` and `AP-3128`.
+     6. Phone → **Reset all counts** → OK. Otherwise its next sync would bring the deleted row back
+        (r105: a count whose row is gone syncs again as a new row).
+
+     If step 2 says "Not synced — the server refused it (HTTP 403)", the count is still on the phone:
+     send Claude the message.
+
+**Roll back:** SQL Editor → `sql/b5-4-rollback.sql` → "B5.4 rolled back". No app change goes with
+B5.4, so there is nothing to revert first. Counts synced after the lock stay. A count refused while
+the lock was on is still on the phone: sync it again after the rollback.
+
+**After B5.4, older verify files report `ap_mobile_counts` as changed, by design:**
+- `sql/b5-3-verify.sql` fails checks 23, 24 and 25;
+- `sql/r105-verify.sql` fails checks 21 and 22 (its header expects this once B5.4 has run).
 
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of
@@ -659,9 +913,13 @@ r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Page
 | 9 | Desktop: the delete-venue box shows "1 Up Sports Bar" in its real case | pass |
 
 **Confirmed on the server** (read-only GET, 9 Dec 2026): `ap_mobile_counts` row 25, code `AP-3128`,
-`created_at` 2026-12-08 21:12:34 UTC (9 Dec 10:12 NZDT), 1 line, `client_slug` `c_1775024388916`, and
-the CSV's `ClientId` line the same. Row 24 (`AP-5723`, 24 July) was unchanged, and there is no other
-row. The desktop imported it 8 s later (`importedCounts`: 21:12:42 UTC). A first read earlier on
+1 line, `client_slug` `c_1775024388916`, and the CSV's `ClientId` line the same. Row 24 (`AP-5723`,
+24 July) was unchanged, and there is no other row.
+- **Its synced time is 2026-12-08 21:16:22 UTC (9 Dec 10:16 NZDT).** Corrected 16 Dec 2026: this
+  record first said 21:12:34 UTC, the time read on 9 Dec. Every read since 10 Dec shows 21:16:22.93:
+  the r104 phone re-synced the same 1-line count about four minutes after the first sync, before
+  r105, and a re-sync rewrites `created_at`.
+- The desktop imported it 8 s after the first sync (`importedCounts`: 21:12:42 UTC). A first read earlier on
 9 Dec found no new row at all; the sync was re-run, and the server then showed it. A sync check
 counts only when the server shows the row.
 
@@ -851,7 +1109,10 @@ baseline and ran r101's real request shapes against them.
      but every backup still includes them. (§3: deleting them is the owner's alone.)
    - `ap_mobile_counts`: **kept**, with `client_slug` cleared to NULL (`ON DELETE SET NULL`). An
      untagged count can be imported into **any** venue by its code while r102's `IS NULL` fallback
-     exists. That is one more reason to remove it: **r105 does** (live 10 Dec 2026).
+     exists. That is one more reason to remove it: **r105 does** (live 10 Dec 2026). **B5.4 keeps
+     this:** its harness deleted a venue through the real desktop code with the lock on, and the
+     foreign key still untagged that venue's counts. Row security does not apply to it, while an
+     untag sent through the API is refused.
    - Storage: the PDFs under `Invoices/<slug>/` are **kept**.
    - "B3A Test" (`c_1796002583035`), measured live 30 Nov 2026: 0 period rows, 0 phone counts,
      0 products, 0 invoices. It was deleted the same day; re-measured afterwards, nothing was left
