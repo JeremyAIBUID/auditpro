@@ -3007,3 +3007,76 @@ desktop's re-import replaced that code's `importedCounts` record, and no backup 
     `markCountImported` is the only writer of that list in r105, and it always appends with
     `syncedAt`.
   - **An open desktop tab keeps its old build until it is reloaded.**
+
+## SAVE BATCH SAVES (r106)
+
+_Written directly into this file at r106, 15 Dec 2026._
+
+Desktop only. Not a B step: B5.2's live check L2 found it (`docs/auth-design.md` §4 "B5.2").
+
+### What was measured before anything changed
+- **Live, 15 Dec 2026 (Jeremy, after B5.2 was applied):** L2 ran `dbSaveBatches()` with the empty
+  list. It sent `POST /rest/v1/ap_batches?on_conflict=slug` and got `400` `42703` "column slug does
+  not exist".
+- **In the code (r105):** `DB.upsertResult` looks the conflict column up in a map:
+  - `ap_clients` and `ap_master_products`: `slug`;
+  - `ap_audit_sessions`: `session_id`;
+  - `ap_products` and `ap_batches`: `null`, meaning "send no `on_conflict`", so PostgREST merges on
+    the primary key.
+
+  But the lookup ended `}[table] || 'slug'`, and `null || 'slug'` is `'slug'`. `ap_batches` has no
+  `slug` column (read live: `id`, `data`, `updated_at`).
+- **History:** the same lines are in the repo's first commit of the desktop file (`2733505`,
+  8 May 2026). Save batch has never saved, and `ap_batches` is empty live.
+- **The other `||` fallbacks:** I grepped every map lookup with a `||` fallback in `index.html`
+  (`}[x] ||` and `NAME[x] ||`). They are:
+  - `keyCol` (all strings);
+  - the file-format labels and the period status badges;
+  - the category, colour, icon, density and POS-group maps.
+
+  None holds a `null`, `''`, `0` or `false` that `||` would replace. `mobile.html` has no such lookup.
+
+### The change
+- **`DB.upsertResult`:** the map is now named `conflictCols`, and the lookup is
+  `Object.prototype.hasOwnProperty.call(conflictCols, table) ? conflictCols[table] : 'slug'`.
+  - A table mapped to `null` sends no `on_conflict`.
+  - `'slug'` stays the fallback, but only for a table that is not in the map.
+  - It uses `hasOwnProperty`, not `in`, so a name like `toString` cannot pick up a prototype member.
+    r105 sent such a name the function's source as its `on_conflict`; no table has such a name.
+- **`APP_VERSION`** is `2026-06-10-r106`. `mobile.html` / `mobile2.html` are unchanged (still r105).
+
+### Verified (scratchpad `r106/harness.mjs`, 32 / 32)
+- **The requests come from the real code of both builds.** `DB`, `dbSaveBatches`, `dbSaveSession`
+  and `clientSlug` are lifted out of the r105 snapshot and r106 with `acorn`, and run in a node `vm`.
+  Their one door, `sbFetch`, is a small PostgREST translator:
+  - it turns each request into the SQL PostgREST runs: `ON CONFLICT` on the URL's `on_conflict`,
+    else on the table's primary key;
+  - it runs that SQL in PGlite, in the live state (B1, B5.1 and B5.2 applied), as a given login.
+- **Negative control:** r105 reproduces the live failure exactly. The owner's `dbSaveBatches()` gets
+  400 `42703` "column "slug" does not exist", reported as a failed save, and nothing is written.
+- **r106:**
+  - `dbSaveBatches()` with the empty list succeeds (live check L2) and creates row 1 with `[]`;
+  - a second save, with a real batch, takes the conflict path and updates row 1;
+  - a double save (Save batch sends two) leaves one row;
+  - an auditor's save is refused `403` by B5.2's policy, and reported as a failed save.
+- **Request shapes, derived:** 8 table names were sent through both builds' `upsertResult`. Only
+  `ap_batches`, `ap_products` (the same `null` entry; a dead table) and the two prototype-name edge
+  cases changed. `ap_clients`, `ap_master_products`, `ap_audit_sessions` and an unmapped table send
+  byte-identical requests: URL, method, headers and body.
+- **Same outcomes:** under r105 and r106 alike, these give identical results and rows:
+  - `dbSaveSession`: an insert, then an update on `session_id`;
+  - two master-catalogue upserts;
+  - an `ap_clients` upsert.
+- **Source diff, derived:**
+  - of `DB`'s members, only `upsertResult` changed;
+  - of the app script's top-level declarations, only `DB` and `APP_VERSION`;
+  - the other four script blocks, and everything outside the app script, are byte-identical.
+- **`node --check`** passes on every script block of all three files, and brace balance is 0
+  everywhere. A first draft of the new comment quoted `}[table]`, which put the naive brace count at
+  −1 (the r105 snapshot is 0); the comment was reworded.
+
+### Deliberately NOT in this build
+- `deleteBatch`: the batch card's Delete still throws (CLAUDE.md backlog 2).
+- `DB.keyCol` has the same prototype-name quirk for a name like `toString`. No table has such a
+  name, and none of its values is falsy, so it is left as it is.
+- Running B5.2's live check L2 again: that waits for r106 to be pushed and live.

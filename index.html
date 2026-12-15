@@ -17416,14 +17416,20 @@ const DB = {
   },
 
   async upsertResult(table, data) {
-    // Each table has a different unique conflict column
-    const conflictCol = {
+    // Each table has a different unique conflict column. null = send NO on_conflict: PostgREST then
+    // merges on the table's PRIMARY KEY (ap_batches: id, and every save names id 1).
+    // r106 FIX — the lookup used to end `[table] || 'slug'`, which turned null back into 'slug'. ap_batches
+    // has no slug column, so every Save batch was sent on_conflict=slug and refused 400 42703 ("column
+    // slug does not exist"): found live 15 Dec 2026 (B5.2 live check 2), and there since at least
+    // 8 May 2026. 'slug' stays the fallback only for a table that is NOT in the map.
+    const conflictCols = {
       'ap_clients':         'slug',
       'ap_master_products': 'slug',
       'ap_audit_sessions':  'session_id',
       'ap_products':        null,
       'ap_batches':         null,
-    }[table] || 'slug';
+    };
+    const conflictCol = Object.prototype.hasOwnProperty.call(conflictCols, table) ? conflictCols[table] : 'slug';
     const params = conflictCol ? `?on_conflict=${conflictCol}` : '';
     return this._write(table, 'POST', params, data, 'resolution=merge-duplicates,return=representation');
   },
@@ -19016,7 +19022,7 @@ function showSupabaseSetup() {
 // Build stamp — open DevTools console (F12) and check this matches the latest
 // deploy. If it shows an older value, you're on a cached version: hard-refresh
 // with Ctrl+Shift+R (Cmd+Shift+R on Mac) to load the new build.
-const APP_VERSION = '2026-06-10-r105';
+const APP_VERSION = '2026-06-10-r106';
 console.log('%c[AuditPro] build ' + APP_VERSION, 'color:#c8f064;font-weight:700;');
 DB.init();
 renderOverview();

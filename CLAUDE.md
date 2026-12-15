@@ -9,7 +9,7 @@ apps with Supabase persistence. No framework, no build step — pure vanilla JS.
 
 **Build history:** the full per-build write-ups (r79–r100 — rationale, live measurements, harness results, deliberately-deferred items) are in `docs/build-history.md`, which is NOT auto-loaded; read the relevant section before changing that area.
 
-**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1, B2 and B3a done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) was pushed and live 30 Nov, and "B3A Test" is deleted (verified live 30 Nov: nothing left behind). B3b = r104 (phone sign-in, venue-tagged counts, plus the desktop delete-label fix) was pushed and live 30 Nov, and Jeremy's live checks passed 9 Dec, confirmed on the server (AP-3128 rewritten 9 Dec, tagged `c_1775024388916`). The check found that a re-sync under an old code overwrites that code's earlier count (see "Mobile → Desktop handoff"). **r105 (count identity, not a B step) fixes it: its SQL (`sql/r105-count-id.sql`) was applied and verified 10 Dec, r105 was pushed and live the same day, and Jeremy's live checks passed 11 Dec, confirmed on the server (AP-5723 and AP-3128 untouched).** r105 also removes the desktop's `IS NULL` import fallback (B5.4 prerequisite 2). B4 (Worker enforce) is live: deployed 10 Dec 2026 with `AUTH_MODE=enforce` (Cloudflare version `6de39e40`, byte-identical to `c308c10`), and its live checks passed (`docs/auth-design.md` §7, with the one-step rollback). **B5.1 (lock `ap_products`, deny all) is live: applied and verified 15 Dec 2026** (`b837b70`; verify 14/14; the publishable key alone now gets `401` there; `docs/auth-design.md` §4 "B5.1"). **B5.2 (lock `ap_batches`, owner only) is written and harness-tested 15 Dec 2026, committed, NOT run** (`sql/b5-2-*.sql`; run order and live checks in `docs/auth-design.md` §4 "B5.2"). Then B5.3–B5.6, one table at a time. B5.4 also waits for "Before B5.4" in `docs/auth-design.md` (every phone in use on r105 first).**
+**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0, B1, B2 and B3a done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) was pushed and live 30 Nov, and "B3A Test" is deleted (verified live 30 Nov: nothing left behind). B3b = r104 (phone sign-in, venue-tagged counts, plus the desktop delete-label fix) was pushed and live 30 Nov, and Jeremy's live checks passed 9 Dec, confirmed on the server (AP-3128 rewritten 9 Dec, tagged `c_1775024388916`). The check found that a re-sync under an old code overwrites that code's earlier count (see "Mobile → Desktop handoff"). **r105 (count identity, not a B step) fixes it: its SQL (`sql/r105-count-id.sql`) was applied and verified 10 Dec, r105 was pushed and live the same day, and Jeremy's live checks passed 11 Dec, confirmed on the server (AP-5723 and AP-3128 untouched).** r105 also removes the desktop's `IS NULL` import fallback (B5.4 prerequisite 2). B4 (Worker enforce) is live: deployed 10 Dec 2026 with `AUTH_MODE=enforce` (Cloudflare version `6de39e40`, byte-identical to `c308c10`), and its live checks passed (`docs/auth-design.md` §7, with the one-step rollback). **B5.1 (lock `ap_products`, deny all) is live: applied and verified 15 Dec 2026** (`b837b70`; verify 14/14; the publishable key alone now gets `401` there; `docs/auth-design.md` §4 "B5.1"). **B5.2 (lock `ap_batches`, owner only) is live on the server: applied and verified 15 Dec 2026** (`facab85`; verify 18/18; the publishable key alone now gets `401` there). Its owner-save check (L2) failed on a pre-existing app bug: Save batch had never saved (it sent `on_conflict=slug`). **r106 (desktop only) fixes that: written and harness-tested 15 Dec 2026, committed, NOT pushed.** L2 waits for r106 (`docs/auth-design.md` §4 "B5.2"). Then B5.3–B5.6, one table at a time. B5.4 also waits for "Before B5.4" in `docs/auth-design.md` (every phone in use on r105 first).**
 
 ---
 
@@ -68,8 +68,8 @@ the two stamps are usually different and that is correct — not a bug to "fix".
 
 | File | `APP_VERSION` | Location |
 |------|---------------|----------|
-| `index.html` | `2026-06-10-r105` | `index.html:19019` |
-| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r105` | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r102 and r103 were desktop-only; **r104 and r105 touched both**) |
+| `index.html` | `2026-06-10-r106` | `index.html:19025` |
+| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r105` | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r102 and r103 were desktop-only; **r104 and r105 touched both**; r106 is desktop-only) |
 
 - **Bump `APP_VERSION` on EVERY build** — it is the only way to confirm a deploy landed.
   Desktop logs it on load (`[AuditPro] build …`); mobile compares it against
@@ -169,7 +169,7 @@ that, instead of piping a heredoc, whenever the content contains backslash escap
 | `sql/b1-foundation.sql`, `b1-verify.sql`, `b1-rollback.sql`, `baseline-2026-11-24.json` | B1 auth foundation. **Applied live and verified 24 Nov 2026** (as committed in `a73dc67`): foundation returned "B1 foundation applied" (1 owner, 2 counts tagged, 0 untagged), `b1-verify.sql` all 30 checks ok, and r101 desktop load + phone sync + import-by-code confirmed working afterwards. The superseded `e1b4b70` draft was never run. Do NOT run `b1-foundation.sql` again (its guard refuses anyway); re-check the live state with the read-only `b1-verify.sql`. Run `b1-rollback.sql` only to deliberately undo B1, and only before anything (a B5 policy) depends on it. |
 | `sql/r105-count-id.sql`, `r105-verify.sql`, `r105-rollback.sql` | r105: adds `ap_mobile_counts.count_id` (`uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE`; each existing row gets its own id; `UNIQUE (code)` stays). **Applied live and verified 10 Dec 2026, BEFORE r105 was pushed** (verify 14/14; both existing rows got their own id). Do NOT run it again (its guard refuses anyway). Why the order mattered: the r104 apps work the same before and after it (the DEFAULT gives an r104 insert an id), but an r105 phone on a server without the column refuses to sync (naming the SQL, writing nothing). Check with the read-only `r105-verify.sql` (14 checks). Rollback: revert the apps to r104 FIRST, then `r105-rollback.sql`. |
 | `sql/b5-1-lock-ap-products.sql`, `b5-1-verify.sql`, `b5-1-rollback.sql` | **B5.1: `ap_products` deny all** (§3). One transaction: drops its one allow-all policy and REVOKEs ALL (TRUNCATE, and MAINTAIN on Postgres 17+, included) from `anon` and `authenticated`. No policy is added, so no login reaches it, the owner's included. RLS stays on, and the 10 stale rows stay. The guard refuses unless the table is exactly as B1 recorded it, which is the state the rollback restores. The file proves the lock before it commits. Written and harness-tested 14 Dec 2026 (117/117, 13/13 mutants). **Applied live and verified 15 Dec 2026** (as committed in `b837b70`): "B5.1 ap_products locked" (10 rows kept, 0 policies, RLS on, no privileges for `anon` or `authenticated`), verify all 14 checks ok, the publishable key alone `401` / `42501` (before: `200` and 10 rows), and the desktop and phone checks passed. Do NOT run it again (its guard refuses anyway). Re-check with the read-only `b5-1-verify.sql`. Rollback: `b5-1-rollback.sql`. `b1-verify.sql` now reports checks 21 and 23 as changed: that is B5.1, by design. No app change: nothing reads or writes the table (census in `docs/auth-design.md` §4 "B5.1"). |
-| `sql/b5-2-lock-ap-batches.sql`, `b5-2-verify.sql`, `b5-2-rollback.sql` | **B5.2: `ap_batches` owner only** (§3), the first B5 step that adds a policy. One transaction: drops its allow-all policy, REVOKEs ALL from `anon` (TRUNCATE and MAINTAIN included), leaves `authenticated` only SELECT, INSERT and UPDATE (what the desktop uses; DELETE, TRUNCATE, REFERENCES, TRIGGER and MAINTAIN revoked), and adds one policy, `ap_batches_owner_only` (FOR ALL TO authenticated, `(select private.is_owner())`). A signed-in non-owner sees an empty list and cannot save (403, never a sign-out). The guard refuses unless the table is exactly as B1 recorded it, `private.is_owner()` is there and runnable by `authenticated`, and at least one login is owner. The file proves the result before it commits. **Written and harness-tested 15 Dec 2026 (201/201, 24/24 mutants), committed, NOT run.** Verify: 18 checks. No app change: only the desktop uses the table, always signed in (census in `docs/auth-design.md` §4 "B5.2"). |
+| `sql/b5-2-lock-ap-batches.sql`, `b5-2-verify.sql`, `b5-2-rollback.sql` | **B5.2: `ap_batches` owner only** (§3), the first B5 step that adds a policy. One transaction: drops its allow-all policy, REVOKEs ALL from `anon` (TRUNCATE and MAINTAIN included), leaves `authenticated` only SELECT, INSERT and UPDATE (what the desktop uses; DELETE, TRUNCATE, REFERENCES, TRIGGER and MAINTAIN revoked), and adds one policy, `ap_batches_owner_only` (FOR ALL TO authenticated, `(select private.is_owner())`). A signed-in non-owner sees an empty list and cannot save (403, never a sign-out). The guard refuses unless the table is exactly as B1 recorded it, `private.is_owner()` is there and runnable by `authenticated`, and at least one login is owner. The file proves the result before it commits. Written and harness-tested 15 Dec 2026 (201/201, 24/24 mutants). **Applied live and verified 15 Dec 2026** (as committed in `facab85`): "B5.2 ap_batches locked" (0 rows, the owner-only policy, RLS on, nothing for `anon`), verify all 18 checks ok, the publishable key alone `401` / `42501` (before: `200 []`). Do NOT run it again (its guard refuses anyway). **The owner's save through the policy is not seen live yet:** live check L2 found that Save batch had never saved, a pre-existing bug that B5.2 did not cause, fixed by r106. Re-check with the read-only `b5-2-verify.sql`; rollback: `b5-2-rollback.sql`. No B5.2 app change: only the desktop uses the table, always signed in (census in `docs/auth-design.md` §4 "B5.2"). |
 | `icon-512.png`, `README.md` | as named |
 
 ---
@@ -257,7 +257,7 @@ Small jobs, done by hand. Remove an item once it is done and checked.
 | `ap_master_products` | Shared product catalogue (density source of truth) | `slug` (PK), `data` (JSONB) |
 | `ap_audit_sessions` | Audit periods, one row per session | `session_id` (PK), `client_slug`, `data` (JSONB) |
 | `ap_mobile_counts` | Mobile → desktop count handoff | `code` (unique), `count_id` (r105: uuid, unique, the count's identity), `client_slug`, `client`, `csv_data`, `lines` |
-| `ap_batches` | Cocktail batches: ONE row, `id` 1, whose `data` is the whole list (saved whole by `dbSaveBatches`). Desktop only; nothing computes from it. Empty live (15 Dec 2026). **B5.2 makes it owner only: written, not run** | `id`, `data` (JSONB), `updated_at` |
+| `ap_batches` | Cocktail batches: ONE row, `id` 1, whose `data` is the whole list (saved whole by `dbSaveBatches`). Desktop only; nothing computes from it. Empty live (15 Dec 2026): until r106 no save ever landed (`on_conflict=slug` on a table with no slug: 400 `42703`). **Owner only since B5.2 (live 15 Dec 2026)** | `id`, `data` (JSONB), `updated_at` |
 | `ap_products` | **legacy/unused**: no live code reads or writes it (the desktop stopped 9 May 2026, the phone 19 May). It appears only in the bootstrap SQL string. Holds 10 stale rows (Apr–May 2026). **Locked by B5.1 (deny all), live 15 Dec 2026:** no API key or login reaches it, the owner's included; the Table Editor still shows it |
 
 Invoice PDFs live in Supabase **Storage**, private bucket `Invoices`, path
@@ -286,7 +286,7 @@ dashboard sent with curl from a terminal — a `sb_secret_` key is **refused fro
 paste a key into docs or scratch files. **PATCH returns 204 even when RLS blocks the write — always
 verify with a GET after.**
 
-**Upsert pattern (required for all tables):**
+**Upsert pattern** (`ap_clients` shown; `on_conflict` names each table's OWN key, or is left out for a table that merges on its primary key; pitfall 5):
 ```javascript
 fetch(`${SUPABASE_URL}/rest/v1/ap_clients?on_conflict=slug`, {
   method: 'POST',
@@ -684,7 +684,7 @@ password reset in-app — a recovery EMAIL would not work either, because r102 i
 the URL (`detectSessionInUrl: false`), so a new password is set directly in Supabase, by the owner,
 from the SQL Editor or the Auth admin API) and sends **that login's access token** on every request. The Worker depends on it since B4 (live 10 Dec
 2026): an AI call or an upload without a valid login is refused. The tables mostly do not yet: B5.1
-locked `ap_products` on 15 Dec 2026 (deny all), and the other five keep their allow-all policies until B5.2–B5.6. The phone got the same in B3b (r104): see the next section.
+locked `ap_products` (deny all) and B5.2 `ap_batches` (owner only) on 15 Dec 2026, and the other four keep their allow-all policies until B5.3–B5.6. The phone got the same in B3b (r104): see the next section.
 **Live since 30 Nov 2026**, and all 8 of Jeremy's live checks passed. They are listed in
 `docs/auth-design.md` §4; check 5 confirmed the Worker logs `auth=ok` for a real login token.
 - **supabase-js 2.118.0 for AUTH ONLY**, from jsDelivr with an SRI hash (bytes checked against the
@@ -1136,7 +1136,7 @@ netMarkOffline() / netMarkOnline() / netReconnected() / syncReasonText(res)
 
 ## Constants in the Desktop App
 ```javascript
-// Line refs re-grepped at r105. They drift on EVERY build — re-grep, never trust the number.
+// Line refs re-grepped at r106. They drift on EVERY build — re-grep, never trust the number.
 const PROD_SUBCATS            // index.html:6026 — { Spirits:[…], Beer:[…], … }
 const CAT_ORDER_PROD          // :6500 — ['Spirits','Beer','Wine','RTD','Soft drinks','Food','Cocktails','Other']
 const CAT_COLORS_PROD         // :6501 — { Spirits:{bg,text,icon}, … }
@@ -1153,13 +1153,13 @@ const ADJUSTMENT_REASONS      // :14656 — transfer_in/out, wastage, breakage, 
 const INV_CONFIDENT_KINDS     // :12749 — r88: ['code','barcode','exact']: green + collapsed
 const BULK_PRICE_SOURCE       // :6749 — 'bulk price edit' (r96 costHistory provenance)
 const BP_BLANK_MEANS_TEXT     // :6754 — the ONE 'a blank box is not $0.00' wording (r96)
-const BACKUP_SCHEMA_VERSION   // :18611 — export schema: 1 (r99) → 2 (r102: + ap_profiles, ap_memberships) → 3 (r105: + ap_mobile_counts)
-const BACKUP_TABLES           // :18633 — the four tables dbLoadAll reads + the two auth tables (r102) + ap_mobile_counts (r105); per-table `order`
-const BACKUP_NOT_INCLUDED     // :18646 — stated exclusions: Storage PDFs, ap_products, keys, Supabase Auth itself
+const BACKUP_SCHEMA_VERSION   // :18617 — export schema: 1 (r99) → 2 (r102: + ap_profiles, ap_memberships) → 3 (r105: + ap_mobile_counts)
+const BACKUP_TABLES           // :18639 — the four tables dbLoadAll reads + the two auth tables (r102) + ap_mobile_counts (r105); per-table `order`
+const BACKUP_NOT_INCLUDED     // :18652 — stated exclusions: Storage PDFs, ap_products, keys, Supabase Auth itself
 const INVOICE_UPLOAD_URL      // :13548 — r100: the Worker's /invoice-pdf route
 const INVOICE_UPLOAD_MAX_BYTES // :13551 — r100: 10 MB; MUST equal MAX_PDF_BYTES in the Worker
-const WORKER_URL              // :17595 — r102: the Worker root (the 4 AI call sites)
-const APP_VERSION             // :19019
+const WORKER_URL              // :17601 — r102: the Worker root (the 4 AI call sites)
+const APP_VERSION             // :19025
 ```
 
 ---
@@ -1170,7 +1170,13 @@ const APP_VERSION             // :19019
 2. **`indexOf` returns −1 after a Supabase reload** — use `findIndex` by name.
 3. **`forEach` with async doesn't await** — use `for...of` with `await` for sequential saves.
 4. **Supabase PATCH returns 204 even when RLS blocks the write** — verify with a GET.
-5. **`on_conflict=slug` is required** for upserts — without it POST 409s.
+5. **An upsert's `on_conflict` must name THAT table's own unique key**: `slug` (`ap_clients`,
+   `ap_master_products`) or `session_id` (`ap_audit_sessions`). Without it PostgREST merges on the
+   primary key, which those bodies do not carry, and the POST 409s. A table that merges on its primary
+   key (`ap_batches`: `id`, always 1) sends NO `on_conflict`: `DB.upsertResult` maps it to `null`.
+   **r106:** the lookup ended `|| 'slug'`, which turned that `null` back into `slug`, so Save batch sent
+   `on_conflict=slug` to a table with no slug column (400 `42703`) and never saved, from at least
+   8 May to 15 Dec 2026. Never put a `||` fallback on a map whose values may legitimately be falsy.
 6. **GitHub Pages caches aggressively** — check `APP_VERSION`; force a redeploy with a trivial
    commit; keep `.nojekyll`.
 7. **`_cleanName` is cached in `_invoiceDataStore`** — `openInvoiceReviewModal()` re-matches fresh.
