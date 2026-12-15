@@ -86,10 +86,10 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **written and harness-tested 15 Dec 2026; committed, NOT run** ("B5.3 — lock `ap_master_products`", below). |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). |
 | **B6** | Close-out. |
 
-**Status as of 15 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1 and B5.2 are done. B3a (r102, desktop sign-in) went live on
+**Status as of 15 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1, B5.2 and B5.3 are done. B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -99,8 +99,8 @@ step) is live: its SQL was applied 10 Dec 2026, the app was pushed the same day,
 passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite and does "Before B5.4"
 step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). B5.2
 (`ap_batches`, owner only) was applied live and verified on 15 Dec 2026, and its owner-save check passed
-on r106 the same day (below). B5.3 (`ap_master_products`, read: staff, write: owner) is written and
-harness-tested, NOT run yet (below). Then B5.4–B5.6, one table at a time. The plan fixes only that `ap_mobile_counts` is B5.4 and `ap_clients` is last (B5.6). B5.4 also waits for the rest of "Before B5.4" below.**
+on r106 the same day (below). B5.3 (`ap_master_products`, read: staff, write: owner) was applied live
+and verified on 15 Dec 2026 (below). Next is B5.4–B5.6, one table at a time. The plan fixes only that `ap_mobile_counts` is B5.4 and `ap_clients` is last (B5.6). B5.4 also waits for the rest of "Before B5.4" below.**
 
 ### B5.1 — lock `ap_products` (written 14 Dec 2026; applied live and verified 15 Dec 2026)
 §3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
@@ -411,7 +411,7 @@ B5.2, so there is nothing to revert first. Row 1, if L2 saved it, stays. After B
   out of both builds and builds each statement from the URL that code sends. Before passing r106,
   it reproduces the live 400 under r105. Later B5 harnesses should do the same.
 
-### B5.3 — lock `ap_master_products` (written 15 Dec 2026; committed, NOT run)
+### B5.3 — lock `ap_master_products` (written, applied live and verified 15 Dec 2026)
 §3 says **SELECT: `is_staff()`. Writes: `is_owner()`.** The owner and every auditor read the shared
 catalogue, and only the owner writes it.
 
@@ -596,7 +596,27 @@ branch): **267 / 267**.
      `Master catalogue save status: http 403`, tell Claude.
 
 **Roll back:** SQL Editor → `sql/b5-3-rollback.sql` → "B5.3 rolled back". No app change goes with
-B5.3, so there is nothing to revert first. Rows saved after the lock stay.
+B5.3, so there is nothing to revert first. Rows saved after the lock stay. After B5.3,
+`sql/b5-2-verify.sql` fails checks 22, 23 and 24: that is this step, by design.
+
+**Applied live and verified, 15 Dec 2026 (Jeremy).** He ran the file byte-identical to `0cef1c8`, and
+confirmed Supabase's destructive-operation warning.
+- **Lock:** `B5.3 ap_master_products locked | 66 | owner_insert (INSERT); owner_update (UPDATE); staff_read (SELECT) | on`.
+- **Verify:** all 21 checks ok.
+- **L1, desktop:** signed in, no banner, Products loads, and `masterProducts.length` printed 66.
+- **L2, the owner's master save:**
+  `saved: true 200 | same row: true | data unchanged: true | updated_at unchanged: true`. The live
+  upsert answered `200`, where the harness's stand-in for the REST API answers `201`; the check
+  allowed for either. So the owner's write and read through the policies work, and the row is
+  unchanged.
+- **L3, a stranger** (Claude, read-only, the publishable key alone): `200` and 66 rows before the
+  lock (earlier on 15 Dec), and `401` `42501` "permission denied for table ap_master_products"
+  after (04:09:33 UTC). The same probe found `ap_batches` and `ap_products` still `401`, and the
+  three open tables still `200`.
+- **L4, phone:** connects to 1 Up Sports Bar, products and search load, and no amber banner shows.
+- **B5.3 is done:** the lock, verify 21/21, a stranger refused `401`, and the owner's read and save
+  through the policies. The insert path (a new product's first master save) stays covered by the
+  harness until the next real new product, as planned above.
 
 ### Before B5.4 (locking `ap_mobile_counts`)
 In this order, each one confirmed before the next:
