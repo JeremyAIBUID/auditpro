@@ -3079,4 +3079,12 @@ Desktop only. Not a B step: B5.2's live check L2 found it (`docs/auth-design.md`
 - `deleteBatch`: the batch card's Delete still throws (CLAUDE.md backlog 2).
 - `DB.keyCol` has the same prototype-name quirk for a name like `toString`. No table has such a
   name, and none of its values is falsy, so it is left as it is.
-- Running B5.2's live check L2 again: that waits for r106 to be pushed and live.
+
+### Live (recorded 15 Dec 2026)
+- **Pushed 15 Dec 2026** (`dbe0e37..537fc6c`, with B5.2's `facab85`). GitHub Pages served
+  `2026-06-10-r106` about 20 s later. The served `index.html`, `mobile.html` and `mobile2.html` are
+  byte-identical to the commit; the phone stays `3.8-2026-06-10-r105`.
+- **B5.2's live check L2 passed on r106** (Jeremy, 16:17 NZDT): `dbSaveBatches()` with the empty list
+  printed `saved: true`. A server read then found exactly one `ap_batches` row: id `1`, data `[]`,
+  `updated_at` 2026-12-15 03:17:34 UTC. This is the first Save batch that has ever landed, and it is
+  also the owner's write through B5.2's policy (`docs/auth-design.md` §4 "B5.2").

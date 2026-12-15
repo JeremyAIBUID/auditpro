@@ -86,10 +86,10 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it waits for r106, which fixes a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). |
 | **B6** | Close-out. |
 
-**Status as of 15 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1 and B5.2 (server side) are done. B3a (r102, desktop sign-in) went live on
+**Status as of 15 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1 and B5.2 are done. B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -98,8 +98,8 @@ old code overwrites that code's earlier count (below). B4 (Worker enforce) went 
 step) is live: its SQL was applied 10 Dec 2026, the app was pushed the same day, and the live checks
 passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite and does "Before B5.4"
 step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). B5.2
-(`ap_batches`, owner only) was applied live and verified on 15 Dec 2026; its owner-save check waits
-for r106 (below). Then B5.3–B5.6, one table at a time. The plan fixes only that `ap_mobile_counts` is B5.4 and `ap_clients` is last (B5.6). B5.4 also waits for the rest of "Before B5.4" below.**
+(`ap_batches`, owner only) was applied live and verified on 15 Dec 2026, and its owner-save check passed
+on r106 the same day (below). Next is B5.3, then B5.4–B5.6, one table at a time. The plan fixes only that `ap_mobile_counts` is B5.4 and `ap_clients` is last (B5.6). B5.4 also waits for the rest of "Before B5.4" below.**
 
 ### B5.1 — lock `ap_products` (written 14 Dec 2026; applied live and verified 15 Dec 2026)
 §3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
@@ -233,7 +233,7 @@ as changed (its checks 21 and 23): that is this step, by design.
   `ap_clients`, `ap_master_products` and `ap_mobile_counts` still answer `200` (1, 66 and 2 rows),
   unchanged, as intended.
 
-### B5.2 — lock `ap_batches` (written 15 Dec 2026; applied live and verified 15 Dec 2026; the owner's save waits for r106)
+### B5.2 — lock `ap_batches` (written, applied live and verified 15 Dec 2026; the owner's save passed on r106)
 §3 says **owner only**. B5.2 is the first B5 step that adds a policy (B5.1 added none).
 
 **Why `ap_batches` second** (Jeremy's pick on 15 Dec 2026, from a read-only census of the three
@@ -397,8 +397,13 @@ B5.2, so there is nothing to revert first. Row 1, if L2 saved it, stays. After B
     **Save batch has never saved**, which is why the table is empty.
   - B5.2 did not cause it. A missing column is refused while the statement is planned, before any
     policy is checked, and the r106 harness reproduces the same 400 for the owner.
-- **So B5.2 is verified on the server, and the owner's save through the policy is not yet seen
-  live.** r106 (desktop only) fixes the lookup; L2 is run again once r106 is live.
+- **r106 (desktop only) fixed the lookup.** It was pushed on 15 Dec 2026 (`dbe0e37..537fc6c`), and
+  GitHub Pages served `2026-06-10-r106` about 20 s later. The served `index.html`, `mobile.html` and
+  `mobile2.html` are byte-identical to the commit.
+- **L2 passed on r106** (Jeremy, 15 Dec 2026, 16:17 NZDT): the console printed `saved: true`.
+  A server read then found exactly one row: id `1`, data `[]`, `updated_at` 2026-12-15 03:17:34 UTC.
+- **B5.2 is done:** the lock, verify 18/18, a stranger refused `401`, and the owner's save through
+  the policy.
 - **What the B5.2 harness missed, and why:** its save was written by hand from this section's
   census ("merge on the primary key") as `ON CONFLICT (id)`, instead of being derived from the
   app's code, so it tested a request the app never sent. r106's harness lifts the real `DB` code
