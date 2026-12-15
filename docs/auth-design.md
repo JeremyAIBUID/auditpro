@@ -64,7 +64,7 @@ allow-all policies until B5 locks them one at a time.
 | Table | Policy |
 |---|---|
 | `ap_clients` | SELECT / UPDATE: `can_work(slug)`. INSERT / DELETE: `is_owner()` |
-| `ap_audit_sessions` | SELECT / INSERT / UPDATE: `can_work(client_slug)`. DELETE: `is_owner()` |
+| `ap_audit_sessions` | SELECT / INSERT / UPDATE: `can_work(client_slug)`. INSERT, and UPDATE as the row ends up, also require `client_slug IS NOT NULL`. **No DELETE.** An update may not change `client_slug` (a trigger). (Amended by Jeremy, 16 Dec 2026: see below.) |
 | `ap_master_products` | SELECT: `is_staff()`. Writes: `is_owner()` |
 | `ap_mobile_counts` | SELECT / INSERT / UPDATE: `can_work(client_slug)`. INSERT, and UPDATE as the row ends up, also require `client_slug IS NOT NULL`. **No DELETE.** (Amended by Jeremy, 16 Dec 2026: see below.) |
 | `ap_batches` | owner only |
@@ -92,6 +92,26 @@ No existing table has a client policy. A client membership is useful only once
    - A venue delete still untags that venue's counts. The foreign key's `ON DELETE SET NULL` does it,
      and row security does not apply to it (tested in B5.4, §4).
 
+**`ap_audit_sessions`, amended by Jeremy on 16 Dec 2026 (B5.5).** The row first read "SELECT / INSERT /
+UPDATE: `can_work(client_slug)`. DELETE: `is_owner()`". Three changes:
+1. **No DELETE.** There is no DELETE policy, and `authenticated` has no DELETE privilege, so no login
+   deletes a period through the API, the owner's included.
+   - Why: no app deletes a period, and the table copy of a period is the one that wins at load.
+   - A deleted venue's leftover periods are cleaned up in the Table Editor, which row security does
+     not affect (§6 note 7).
+2. **Every save must leave the period tagged.** The INSERT policy's WITH CHECK, and the UPDATE
+   policy's, are `client_slug IS NOT NULL AND can_work(client_slug)`.
+   - Why: `can_work(NULL)` is true for the owner, so without it the owner could save a period that no
+     venue would ever load.
+   - Every desktop save sends the period's own venue, so the desktop is not affected.
+3. **A period keeps its venue.** A trigger, `ap_audit_sessions_keep_venue` (BEFORE UPDATE, FOR EACH
+   ROW), refuses any update that changes `client_slug`.
+   - Why: a policy sees either the old row or the new one, never both, so it cannot tell a move from
+     a save. Without the trigger, a login that works at two venues (the owner, or an auditor of both)
+     could move a period by saving it with the other venue open.
+   - **The trigger also applies in the Table Editor and the SQL Editor**, which row security does
+     not. A deliberate move needs the trigger disabled by hand first (§4 "B5.5" gives the steps).
+
 ## 4. Build plan
 
 Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
@@ -104,7 +124,7 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): written and harness-tested 16 Dec 2026, **NOT run** ("B5.5 — lock `ap_audit_sessions`", below). |
 | **B6** | Close-out. |
 
 **Status as of 16 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1, B5.2, B5.3 and B5.4 are done. B3a (r102, desktop sign-in) went live on
@@ -118,7 +138,7 @@ passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite
 step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). B5.2
 (`ap_batches`, owner only) was applied live and verified on 15 Dec 2026, and its owner-save check passed
 on r106 the same day (below). B5.3 (`ap_master_products`, read: staff, write: owner) was applied live
-and verified on 15 Dec 2026 (below). B5.4 (`ap_mobile_counts`) was applied and verified on 16 Dec 2026 (below); its phone check L4 waits for the next real Accept & sync. Next is B5.5 (`ap_audit_sessions`), then B5.6 (`ap_clients`, last).**
+and verified on 15 Dec 2026 (below). B5.4 (`ap_mobile_counts`) was applied and verified on 16 Dec 2026 (below); its phone check L4 waits for the next real Accept & sync. B5.5 (`ap_audit_sessions`) is written and harness-tested, NOT run (below). Then B5.6 (`ap_clients`, last).**
 
 ### B5.1 — lock `ap_products` (written 14 Dec 2026; applied live and verified 15 Dec 2026)
 §3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
@@ -925,6 +945,196 @@ the lock was on is still on the phone: sync it again after the rollback.
 **B5.4 is done:** lock, verify 21/21, stranger `401`, and the owner's read and update through the
 policies. Until L4 passes, the phone's first sync through the lock is tested only in the harness.
 
+### B5.5 — lock `ap_audit_sessions` (written and harness-tested 16 Dec 2026; NOT run)
+§3, as amended by Jeremy on 16 Dec 2026, says **SELECT / INSERT / UPDATE: `can_work(client_slug)`;
+INSERT, and UPDATE as the row ends up, also require `client_slug IS NOT NULL`; no DELETE; an update
+may not change `client_slug`.** The owner loads and saves every venue's periods; an auditor only
+their own venue's.
+
+**Why now:** the plan locks `ap_clients` last (B5.6), so `ap_audit_sessions` is the last table but
+one. It holds the copy of each period that wins at load (pitfall 13 in `CLAUDE.md`), so it carries
+more risk than the four tables locked so far.
+
+**Step 1, read-only (16 Dec 2026).** Every request was taken from the real code of desktop r106 run
+against a fake server, never copied by hand.
+- **Only the desktop touches the table.** The phone (r105) and the Worker never do. Every request
+  carries the signed-in login's token as the bearer and the publishable key as `apikey` only.
+- **Exactly three request shapes:**
+  - the load, `dbLoadAll`: `GET ?order=updated_at.desc`;
+  - the backup (owner only): `GET ?order=id.asc`;
+  - every save, `dbSaveSession`: `POST ?on_conflict=session_id&select=session_id`, with `Prefer:
+    resolution=merge-duplicates,return=representation`, body `{ client_slug, data, session_id }`.
+    One insert-or-update, sent whether the period is new or not.
+- **17 places save a period** (16 lines; roll over saves twice). Each passes the venue that owns the
+  period, so every save names the period's own venue:
+  - sales import; invoice import, edit, delete (both delete paths); stock adjustment;
+  - finalise (twice: the stocktake and its wrapper), the Finalise page, roll over (the closed period
+    and the new one), reopen, re-close (the period and its successor), amend closing;
+  - **two run on load:** the ghost-purchase purge and the `seq` backfill.
+- **No app ever deletes a period.**
+- **Live (read with the publishable key alone):** 3 rows (ids 298, 301, 314), all tagged 1 Up Sports
+  Bar. None untagged, none naming a missing venue. `session_id` is UNIQUE, so no duplicates.
+- **Measured in a throwaway Postgres:** a save needs INSERT (checked on the proposed row even when
+  the save ends up updating), UPDATE (on the existing row and the result) and SELECT (the save asks
+  for its row back). An upsert naming another venue's `session_id` is refused, so a period cannot be
+  taken over by its id. But a login that works at both venues passes every policy when it saves a
+  period with the other venue open: that is a MOVE, and only a trigger can stop it.
+
+**Jeremy's decisions, 16 Dec 2026** (all recorded in §3):
+- no DELETE policy, and DELETE revoked from `authenticated`; a deleted venue's leftover periods are
+  cleaned up in the Table Editor (§6 note 7);
+- every insert and update must leave the period tagged;
+- the keep-venue trigger;
+- on the pre-invite gate (above): no login other than the owner's until B5.6 is live.
+
+**Files:** `sql/b5-5-lock-ap-audit-sessions.sql`, `b5-5-verify.sql` (23 checks), `b5-5-rollback.sql`.
+- **What it does** (one transaction):
+  - drops the allow-all policy `public_all`;
+  - REVOKEs ALL from `anon`, TRUNCATE and MAINTAIN (Postgres 17+) included;
+  - leaves `authenticated` only SELECT, INSERT and UPDATE. DELETE, TRUNCATE, REFERENCES, TRIGGER and
+    MAINTAIN are revoked;
+  - adds THREE policies, all PERMISSIVE and TO `authenticated`, each calling B1's
+    `private.can_work`:
+    - `ap_audit_sessions_venue_read`: FOR SELECT, USING `private.can_work(client_slug)`;
+    - `ap_audit_sessions_venue_insert`: FOR INSERT, WITH CHECK
+      `client_slug is not null and private.can_work(client_slug)`;
+    - `ap_audit_sessions_venue_update`: FOR UPDATE, USING `private.can_work(client_slug)`, WITH CHECK
+      `client_slug is not null and private.can_work(client_slug)`;
+  - adds the function `private.ap_audit_sessions_keep_venue()` (SECURITY INVOKER, empty
+    `search_path`; no role may call it directly) and the trigger `ap_audit_sessions_keep_venue`
+    (BEFORE UPDATE, FOR EACH ROW) that runs it. Any update that changes `client_slug` is refused with
+    `42501`, "B5.5: an audit period cannot move to another venue (client_slug is fixed once saved)",
+    and a hint pointing here.
+- **The guard** refuses unless the table is exactly as B1 recorded it: the one allow-all policy;
+  `anon` and `authenticated` holding all 8 privileges (7 before Postgres 17), granted by the owner,
+  no grant option, no PUBLIC or column grant; no trigger of its own; `client_slug` of type `text`;
+  `UNIQUE (session_id)` (every save depends on it); `private.can_work` there, SECURITY DEFINER and
+  runnable by `authenticated`; at least one owner login; and B5.5 not already run. The person running
+  it must be the table's owner.
+- **The proof** before COMMIT re-reads the policies, the privileges (inherited ones included), the
+  trigger's definition and the function's settings, and rolls the whole file back if any differs.
+- **Not touched:** the rows, the columns, the keys, RLS itself (stays on), the id counter, the
+  helpers, and the other five tables.
+
+**What each login gets afterwards** (measured with the real desktop r106 code, below):
+- **the owner:** everything as today, every venue. A move of a period to another venue is refused.
+- **an auditor of 1 Up:** loads and saves 1 Up's periods only, through all 17 places.
+- **an auditor of another venue:** 1 Up's periods are invisible, and every save at 1 Up is refused
+  `403`, including one that carries a 1 Up `session_id` under its own venue.
+- **a client member, or a login with no profile:** loads no period at all. Every save is refused
+  `403`.
+- **a stranger (the publishable key alone):** `401` on everything; the desktop stays signed out.
+- **The Table Editor and the SQL Editor** still read, change and delete any row (row security does not
+  apply there), **except that a move is refused there too**, by the trigger, the secret key included.
+  A deliberate move, run in the SQL Editor as one query:
+  ```sql
+  alter table public.ap_audit_sessions disable trigger ap_audit_sessions_keep_venue;
+  update public.ap_audit_sessions set client_slug = '<new slug>' where session_id = '<session id>';
+  alter table public.ap_audit_sessions enable trigger ap_audit_sessions_keep_venue;
+  ```
+  `b5-5-verify.sql` fails check 11 while the trigger is off. The period also lives in the venue's own
+  data in `ap_clients` (both stores, pitfall 13), so a real move must change that copy too.
+
+**What the desktop shows when a period save is refused** (only a login that should not be editing
+that venue is ever refused):
+- the console logs `[AuditPro] r98 — WRITE DID NOT LAND: Audit period "…" — http 403`, and the red
+  banner reads "⚠ A save did NOT reach the database (Audit period …)";
+- **but the banner does not always stay up (the B5.5→B5.6 gap, measured).** r98's `noteWriteOk()`
+  clears the banner on the next write that lands. While `ap_clients` is still open, the venue's own
+  save lands right after the refused period save in 10 of the 14 actions (invoice edit, both invoice
+  deletes, invoice import, finalise, the Finalise page, roll over, reopen, re-close, amend closing),
+  and the banner is gone a moment later. It stays up in the other four (sales import, stock
+  adjustment, and the two on-load saves). Either way the period change is lost on the next load,
+  because the table copy wins. Hence the pre-invite gate item above. B5.6 closes the gap for a login
+  with no venue, since its `ap_clients` save will be refused too. That a later successful write
+  clears an earlier failure's banner is r98's own behaviour, older than B5, and not changed here.
+
+**The id counter, measured:** an insert-or-update draws a new id from the counter before it finds
+the existing row. So with the counter closed to `authenticated`, EVERY save fails, re-saves
+included. `b5-5-verify.sql` check 15 watches it. Each save, and each run of L2 below, uses up one id
+number; ids are not shown anywhere, and the live ids already have gaps.
+
+**Tests** (a scratchpad harness against PGlite, which is Postgres; **1160 checks pass**, and
+**61 deliberately broken copies** of the three files are each caught):
+- **The real desktop r106**, the whole inline script booted as the browser boots it, signed in as each
+  login, with only `fetch` replaced by a translator to PostgREST's rules. Each of the 17 save sites
+  is reached through the function its button calls, and the set reached equals the set of
+  `dbSaveSession` calls derived from the file's syntax tree.
+- Before the lock (a negative control): the verify fails exactly checks 2–6, 11 and 12; an auditor
+  of another venue's save at 1 Up lands; a client member reads every period; the owner can move or
+  delete a period. So the lock, the revoke and the trigger are each what stops it afterwards.
+- After the lock, for the owner and a 1 Up auditor: all 17 sites, each both re-saving a period and
+  saving a new one. Every save lands `201`, no red banner, each row tagged 1 Up and holding exactly
+  the period as the app has it, new rows drawing an id, no other venue's period changed. Roll over's
+  automatic backup downloads for the owner and is refused for the auditor before it reads a period.
+- Refused (an auditor of another venue, a client member, a login with no profile): all 17 sites, both
+  paths, each save `403`, the refusal logged, the table unchanged, and the banner behaviour above.
+- Moves (the owner, an auditor of two venues, a PATCH through the API, the SQL Editor as superuser
+  and as an ordinary table owner, the secret key): all refused by the trigger. Untagging, an untagged
+  insert, DELETE and TRUNCATE: refused. The deliberate-move steps above: work, and verify fails only
+  check 11 meanwhile.
+- Delete venue (the real `confirmDeleteVenue`): the venue's period stays, tagged with the deleted
+  slug; only the owner sees it, the backup carries it, and the Table Editor (the secret key) can
+  delete it.
+- The load per login (owner 5 rows of the fixture's 5, a 1 Up auditor 3, an auditor of both venues 4,
+  a client member 0, no profile 0), with no partial load; Download backup for the owner, refused for
+  an auditor before it reads.
+- The files: the result row; verify all 23 ok; a derived catalog diff (exactly 13 grants removed,
+  one policy dropped and three added, one function, one trigger, five comments; nothing else);
+  a second run refuses; the rollback restores the exact pre-state (the trigger and function gone)
+  and keeps periods saved meanwhile; 26 guard refusals (the owner check included), 3 failures of the proof and 15 rollback refusals each
+  change nothing;
+  50 verify mutations each caught by exactly the right check; identity or serial ids, NOT NULL
+  columns, and the Postgres 15 branch.
+- L1–L3 below, exactly as written here, before and after the lock.
+
+**After B5.5, older verify files report `ap_audit_sessions` as changed, by design:**
+- `sql/b5-4-verify.sql` fails checks 24, 25 and 26 (its "two tables still open" checks);
+- `sql/b1-verify.sql` also fails check 5 (it lists the functions in schema `private`, and B5.5 adds
+  one); the checks it already failed still fail;
+- `sql/r105-verify.sql`, `b5-1-verify.sql`, `b5-2-verify.sql` and `b5-3-verify.sql` fail exactly the
+  checks they fail now.
+
+**Run order** (Jeremy, SQL Editor, the owner's dashboard):
+1. Optional, before the lock: run L2 and L3 once, as a baseline. L2 should print the line below;
+   L3 `200 [{"id":298}]`.
+2. Paste `sql/b5-5-lock-ap-audit-sessions.sql` → Run. Confirm the destructive-operation warning (the
+   one dropped policy). Expect one row: "B5.5 ap_audit_sessions locked | 3 | 0 |
+   ap_audit_sessions_venue_insert (INSERT); ap_audit_sessions_venue_read (SELECT);
+   ap_audit_sessions_venue_update (UPDATE) | ap_audit_sessions_keep_venue (BEFORE UPDATE) | on |
+   none | INSERT,SELECT,UPDATE | 1". A red "B5.5 NOT APPLIED" message means nothing changed: send
+   it to Claude.
+3. Paste `sql/b5-5-verify.sql` → Run. Expect "all 23 checks ok".
+4. The live checks, which leave nothing behind:
+   - **L1 (desktop):** hard refresh. Signed in, no red banner, and the period selector shows the
+     history. Finalise audit → **Download backup** completes, with sessions 3.
+   - **L2 (desktop console):** re-saves the oldest period exactly as it is, through the policies and
+     the trigger, and reads it back. Expect `read: true 200 1 | re-saved: true 200 | same row: true |
+     unchanged: true` (the second number may read `201`; any 2xx is a save).
+     ```js
+     (async () => { const g = await DB.getResult('ap_audit_sessions', '?order=id.asc&limit=1&select=*'); const m = g.rows[0]; const p = await DB.upsertResult('ap_audit_sessions', { client_slug: m.client_slug, session_id: m.session_id, data: m.data }); const b = (await DB.getResult('ap_audit_sessions', '?session_id=eq.' + encodeURIComponent(m.session_id) + '&select=*')).rows[0]; console.log('read:', g.ok, g.status, g.rows.length, '| re-saved:', p.ok, p.status, '| same row:', b.id === m.id, '| unchanged:', JSON.stringify(b) === JSON.stringify(m)); })();
+     ```
+     "unchanged: true" compares the whole row, `updated_at` included, so nothing was rewritten.
+   - **L3 (a stranger):** expect `401` and "permission denied for table ap_audit_sessions". Before the
+     lock it answers `200 [{"id":298}]`. Claude can run this one too.
+     ```js
+     const r = await fetch(SUPABASE_CONFIG.url + '/rest/v1/ap_audit_sessions?select=id&limit=1', { headers: { apikey: SUPABASE_CONFIG.key } }); console.log(r.status, await r.text());
+     ```
+   - **Pending, on purpose: the first NEW period through the lock.** No console check can create a
+     period without leaving one behind. Jeremy's next real **Close period & roll over** is the
+     check. The red banner alone does not prove it (roll over's venue save, which lands after it,
+     would clear a refusal's banner; see above), so check two things:
+     - the console (F12) shows no `WRITE DID NOT LAND` line;
+     - in the SQL Editor, `select id, session_id, client_slug from public.ap_audit_sessions order by
+       id;` shows one row more than before the roll over, the newest tagged `c_1775024388916`.
+
+     If either fails, do not reload: send Claude the console line.
+
+**Roll back:** SQL Editor → `sql/b5-5-rollback.sql` → "B5.5 rolled back". It drops the trigger and its
+function, drops the three policies, and restores `public_all` and every grant exactly as B1 recorded
+them. No app change goes with B5.5, so there is nothing to revert first. Periods saved after the lock
+stay.
+
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of
 `31812e3` succeeded. On 9 Dec both pages served the r104 stamps. Jeremy ran the checks on 9 Dec 2026:
@@ -1070,6 +1280,12 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
 - show a visible message when a master save is refused, not just a console warning. Since B5.3,
   master writes are owner-only (§6 note 3, decided 15 Dec 2026), so an auditor's density or product
   edit stays in the venue's own products and never reaches master;
+- **no login other than the owner's until B5.6 is live** (decided by Jeremy, 16 Dec 2026). Between B5.5
+  and B5.6, `ap_clients` is still open: a client member, or a login with no venue, still loads every
+  venue from it and sees each venue's periods in the venue's own copy. Every period save they try is
+  refused, but in 10 of the 14 actions that save a period the venue's own save to `ap_clients` lands
+  right after it and clears the red banner, so the refusal goes unseen and the change is lost on the
+  next load (measured, §4 "B5.5");
 - an escaping/injection pass;
 - make the backup owner-only;
 - decide how clients get published reports.
@@ -1135,7 +1351,10 @@ baseline and ran r101's real request shapes against them.
    - `ap_memberships`: removed with it (`ON DELETE CASCADE`).
    - `ap_audit_sessions`: **kept**. The table has no foreign key, so its rows still name the deleted
      slug. `dbLoadAll` attaches a period only to a venue with that slug, so they never show again,
-     but every backup still includes them. (§3: deleting them is the owner's alone.)
+     but every backup still includes them. **Since B5.5 (decided by Jeremy, 16 Dec 2026) no login
+     deletes a period through the API, the owner's included: a deleted venue's leftover periods are
+     cleaned up in the Table Editor**, which row security does not affect. Until then only the owner
+     sees them (`can_work`), and the owner's backup carries them (tested in B5.5's harness).
    - `ap_mobile_counts`: **kept**, with `client_slug` cleared to NULL (`ON DELETE SET NULL`). An
      untagged count can be imported into **any** venue by its code while r102's `IS NULL` fallback
      exists. That is one more reason to remove it: **r105 does** (live 10 Dec 2026). **B5.4 keeps
