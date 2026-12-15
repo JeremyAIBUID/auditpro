@@ -906,10 +906,11 @@ the lock was on is still on the phone: sync it again after the rollback.
 - **L2 (desktop console):** `read: true 200 1 | re-saved: true 200 | same row: true | unchanged:
   true`. The owner's read, and the request a phone's re-sync sends, both pass the policies and change
   nothing.
-- **L3 (a stranger), run by Claude** (read-only, the publishable key alone, at 15 Dec 15:52:44 UTC,
-  16 Dec 04:52 NZDT): `401` and `42501` "permission denied for table ap_mobile_counts".
-  - Before the lock, Claude's last read with the publishable key alone (15 Dec 14:39 UTC) answered
-    `200` with both rows. That was a wider read, not L3's exact request.
+- **L3 (a stranger), run by Claude in the claude.ai chat:** the publishable key alone, `GET
+  ap_mobile_counts`. Immediately BEFORE the lock (16 Dec about 04:42 NZDT): `200` with both rows
+  (24 `AP-5723`, 25 `AP-3128`). Right AFTER it: `401` and `42501`.
+  - Claude Code ran it again (read-only, at 15 Dec 15:52:44 UTC, 16 Dec 04:52 NZDT): `401` and
+    `42501` "permission denied for table ap_mobile_counts".
   - The same probe: `ap_products`, `ap_batches` and `ap_master_products` still `401`;
     `ap_clients` and `ap_audit_sessions` still `200` (open until B5.5 and B5.6).
 - **L4 (a phone sync): pending.** Not run, on purpose: Jeremy's next real **Accept & sync** is the
