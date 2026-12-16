@@ -124,10 +124,10 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): written and harness-tested 16 Dec 2026, **NOT run** ("B5.5 — lock `ap_audit_sessions`", below). |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): **Done: applied live and verified 16 Dec 2026** (`bd3caff`). Its first new period through the lock waits for the next real roll over ("B5.5 — lock `ap_audit_sessions`", below). |
 | **B6** | Close-out. |
 
-**Status as of 16 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1, B5.2, B5.3 and B5.4 are done. B3a (r102, desktop sign-in) went live on
+**Status as of 16 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1, B5.2, B5.3, B5.4 and B5.5 are done. B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -138,7 +138,7 @@ passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite
 step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). B5.2
 (`ap_batches`, owner only) was applied live and verified on 15 Dec 2026, and its owner-save check passed
 on r106 the same day (below). B5.3 (`ap_master_products`, read: staff, write: owner) was applied live
-and verified on 15 Dec 2026 (below). B5.4 (`ap_mobile_counts`) was applied and verified on 16 Dec 2026 (below); its phone check L4 waits for the next real Accept & sync. B5.5 (`ap_audit_sessions`) is written and harness-tested, NOT run (below). Then B5.6 (`ap_clients`, last).**
+and verified on 15 Dec 2026 (below). B5.4 (`ap_mobile_counts`) was applied and verified on 16 Dec 2026 (below); its phone check L4 waits for the next real Accept & sync. B5.5 (`ap_audit_sessions`) was applied and verified on 16 Dec 2026 (below); its first new period through the lock waits for the next real roll over. Next is B5.6 (`ap_clients`, last).**
 
 ### B5.1 — lock `ap_products` (written 14 Dec 2026; applied live and verified 15 Dec 2026)
 §3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
@@ -945,7 +945,7 @@ the lock was on is still on the phone: sync it again after the rollback.
 **B5.4 is done:** lock, verify 21/21, stranger `401`, and the owner's read and update through the
 policies. Until L4 passes, the phone's first sync through the lock is tested only in the harness.
 
-### B5.5 — lock `ap_audit_sessions` (written and harness-tested 16 Dec 2026; NOT run)
+### B5.5 — lock `ap_audit_sessions` (written, applied live and verified 16 Dec 2026; the first new period pending)
 §3, as amended by Jeremy on 16 Dec 2026, says **SELECT / INSERT / UPDATE: `can_work(client_slug)`;
 INSERT, and UPDATE as the row ends up, also require `client_slug IS NOT NULL`; no DELETE; an update
 may not change `client_slug`.** The owner loads and saves every venue's periods; an auditor only
@@ -1134,6 +1134,31 @@ number; ids are not shown anywhere, and the live ids already have gaps.
 function, drops the three policies, and restores `public_all` and every grant exactly as B1 recorded
 them. No app change goes with B5.5, so there is nothing to revert first. Periods saved after the lock
 stay.
+
+**Applied live and verified, 16 Dec 2026 (about 13:30 NZDT):**
+- **Lock, run by Claude in the claude.ai chat:** "B5.5 ap_audit_sessions locked | 3 | 0 |
+  venue_insert (INSERT); venue_read (SELECT); venue_update (UPDATE) | ap_audit_sessions_keep_venue
+  (BEFORE UPDATE)". The file was byte-identical to `bd3caff`, and the destructive-operation warning
+  was confirmed.
+- **Verify:** all 23 checks ok.
+- **L1 (desktop, Jeremy):** signed in, no banner, the period history shown, and Download backup
+  completes with sessions 3.
+- **L2 (desktop console, Jeremy):** `read: true 200 1 | re-saved: true 200 | same row: true |
+  unchanged: true`. The owner's read, and the insert-or-update every period save sends, pass the
+  policies and the trigger and change nothing.
+- **L3 (a stranger), run by Claude in the claude.ai chat:** the publishable key alone. Immediately
+  BEFORE the lock: `200` with all 3 periods (298, 301, 314). Right AFTER it: `401` and `42501`.
+  - Claude Code ran it again (read-only, at 16 Dec 00:40:48 UTC, 13:40 NZDT): `401` and `42501`
+    "permission denied for table ap_audit_sessions".
+  - The same probe: `ap_products`, `ap_batches`, `ap_master_products` and `ap_mobile_counts` still
+    `401`; `ap_clients` still `200` (open until B5.6).
+- **Pending: the first NEW period through the lock.** Jeremy's next real **Close period & roll
+  over** is the check: the console shows no `WRITE DID NOT LAND` line, and the SQL Editor query in
+  step 4 above shows one more row, tagged `c_1775024388916`.
+
+**B5.5 is done:** lock, verify 23/23, stranger `401`, and the owner's read and save through the
+policies and the trigger. Until the roll over, saving a NEW period through the lock is tested only in
+the harness.
 
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of
