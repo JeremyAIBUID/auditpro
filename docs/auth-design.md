@@ -63,7 +63,7 @@ allow-all policies until B5 locks them one at a time.
 
 | Table | Policy |
 |---|---|
-| `ap_clients` | SELECT / UPDATE: `can_work(slug)`. INSERT / DELETE: `is_owner()` |
+| `ap_clients` | SELECT / UPDATE: `can_work(slug)`. INSERT / DELETE: `is_owner()`. A client member reads nothing. An update may not change `slug` (a trigger). (Decided by Jeremy, 16 Dec 2026: see below.) |
 | `ap_audit_sessions` | SELECT / INSERT / UPDATE: `can_work(client_slug)`. INSERT, and UPDATE as the row ends up, also require `client_slug IS NOT NULL`. **No DELETE.** An update may not change `client_slug` (a trigger). (Amended by Jeremy, 16 Dec 2026: see below.) |
 | `ap_master_products` | SELECT: `is_staff()`. Writes: `is_owner()` |
 | `ap_mobile_counts` | SELECT / INSERT / UPDATE: `can_work(client_slug)`. INSERT, and UPDATE as the row ends up, also require `client_slug IS NOT NULL`. **No DELETE.** (Amended by Jeremy, 16 Dec 2026: see below.) |
@@ -112,6 +112,21 @@ UPDATE: `can_work(client_slug)`. DELETE: `is_owner()`". Three changes:
    - **The trigger also applies in the Table Editor and the SQL Editor**, which row security does
      not. A deliberate move needs the trigger disabled by hand first (§4 "B5.5" gives the steps).
 
+**`ap_clients`, decided by Jeremy on 16 Dec 2026 (B5.6).** The row is §3 as written, plus:
+1. **A client member reads nothing here.** The read policy is `can_work(slug)`, not `can_view(slug)`.
+   - Why: one venue row is the whole venue: site access details (`data.info`), costs, invoices,
+     recipes. Row security works on whole rows and cannot hide one field.
+   - A client's reads come later, through published reports (the pre-invite gate, §4).
+2. **An auditor reads and edits the whole venue record, `data.info` included.** The phone's Site
+   info screen exists for whoever counts on site.
+3. **A venue keeps its slug.** A trigger, `ap_clients_keep_slug` (BEFORE UPDATE, FOR EACH ROW),
+   refuses any update that changes `slug`.
+   - Why: no app ever sends one (every save's body is `{data}` only). A rename would carry
+     `ap_memberships` and `ap_mobile_counts` along (their foreign keys are `ON UPDATE CASCADE`), but
+     leave the venue's periods (no foreign key) and its invoice PDFs in Storage on the old slug.
+   - **The trigger also applies in the Table Editor and the SQL Editor**, the secret key included. A
+     deliberate rename needs the trigger disabled by hand first (§4 "B5.6" gives the steps).
+
 ## 4. Build plan
 
 Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
@@ -124,7 +139,7 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): **Done: applied live and verified 16 Dec 2026** (`bd3caff`). Its first new period through the lock waits for the next real roll over ("B5.5 — lock `ap_audit_sessions`", below). |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): **Done: applied live and verified 16 Dec 2026** (`bd3caff`). Its first new period through the lock waits for the next real roll over ("B5.5 — lock `ap_audit_sessions`", below). **B5.6** (`ap_clients`, per venue, owner adds and deletes, clients read nothing, a slug is fixed): **written and harness-tested 16 Dec 2026, NOT run** ("B5.6 — lock `ap_clients`", below). |
 | **B6** | Close-out. |
 
 **Status as of 16 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1, B5.2, B5.3, B5.4 and B5.5 are done. B3a (r102, desktop sign-in) went live on
@@ -138,7 +153,7 @@ passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite
 step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). B5.2
 (`ap_batches`, owner only) was applied live and verified on 15 Dec 2026, and its owner-save check passed
 on r106 the same day (below). B5.3 (`ap_master_products`, read: staff, write: owner) was applied live
-and verified on 15 Dec 2026 (below). B5.4 (`ap_mobile_counts`) was applied and verified on 16 Dec 2026 (below); its phone check L4 waits for the next real Accept & sync. B5.5 (`ap_audit_sessions`) was applied and verified on 16 Dec 2026 (below); its first new period through the lock waits for the next real roll over. Next is B5.6 (`ap_clients`, last).**
+and verified on 15 Dec 2026 (below). B5.4 (`ap_mobile_counts`) was applied and verified on 16 Dec 2026 (below); its phone check L4 waits for the next real Accept & sync. B5.5 (`ap_audit_sessions`) was applied and verified on 16 Dec 2026 (below); its first new period through the lock waits for the next real roll over. B5.6 (`ap_clients`, last) is written and harness-tested, NOT run (below).**
 
 ### B5.1 — lock `ap_products` (written 14 Dec 2026; applied live and verified 15 Dec 2026)
 §3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
@@ -1090,8 +1105,11 @@ number; ids are not shown anywhere, and the live ids already have gaps.
 
 **After B5.5, older verify files report `ap_audit_sessions` as changed, by design:**
 - `sql/b5-4-verify.sql` fails checks 24, 25 and 26 (its "two tables still open" checks);
-- `sql/b1-verify.sql` also fails check 5 (it lists the functions in schema `private`, and B5.5 adds
-  one); the checks it already failed still fail;
+- `sql/b1-verify.sql` also fails checks 5, 7 and 31 (they list and count the functions in schema
+  `private`, and B5.5 adds one that no login may call); the checks it already failed still fail.
+  **Corrected 16 Dec 2026 (B5.6):** this said check 5 only. B5.5's harness copy lacked B1's two Worker
+  functions, so 7 and 31 already failed there before the lock; B5.6's harness, on a copy that has
+  them as live does, measured all three;
 - `sql/r105-verify.sql`, `b5-1-verify.sql`, `b5-2-verify.sql` and `b5-3-verify.sql` fail exactly the
   checks they fail now.
 
@@ -1135,6 +1153,12 @@ function, drops the three policies, and restores `public_all` and every grant ex
 them. No app change goes with B5.5, so there is nothing to revert first. Periods saved after the lock
 stay.
 
+**Found later (18 Dec 2026, by B5.6's broken copies):** this file's proof has the same NULL gap as
+B5.6's had: its check of `private.ap_audit_sessions_keep_venue()` would let a function with no
+`search_path` setting through. It did not matter: the file pins `search_path`, and `b5-5-verify.sql`
+(all 23 ok live) confirmed the live function has an empty one. The file has run and must not run
+again, so it is left as it is.
+
 **Applied live and verified, 16 Dec 2026 (about 13:30 NZDT):**
 - **Lock, run by Claude in the claude.ai chat:** "B5.5 ap_audit_sessions locked | 3 | 0 |
   venue_insert (INSERT); venue_read (SELECT); venue_update (UPDATE) | ap_audit_sessions_keep_venue
@@ -1159,6 +1183,217 @@ stay.
 **B5.5 is done:** lock, verify 23/23, stranger `401`, and the owner's read and save through the
 policies and the trigger. Until the roll over, saving a NEW period through the lock is tested only in
 the harness.
+
+### B5.6 — lock `ap_clients` (written 16 Dec 2026, NOT run)
+§3, with Jeremy's decisions of 16 Dec 2026, says **SELECT / UPDATE: `can_work(slug)`; INSERT / DELETE:
+`is_owner()`; a client member reads nothing; a venue's slug never changes.** The owner reads, saves,
+adds and deletes every venue; an auditor reads and saves their own venue only. It is the last B5 step.
+
+**Why last:** every screen loads from it, both apps read it, and B1's two foreign keys point at it.
+
+**Step 1, read-only (16 Dec 2026).** Every request was taken from the real code of desktop r106 and
+phone r105 run against a fake server, never copied by hand.
+- **Both apps touch the table; the Worker never does.** Every request carries the signed-in login's
+  token as the bearer and the publishable key as `apikey` only.
+- **Exactly nine request shapes:**
+  - desktop, the load and the backup (owner only): `GET ?order=id.asc`;
+  - desktop, Add venue (owner only): `POST ?select=slug`, `Prefer: return=representation`, body
+    `{ data, slug }`, then the read-back `GET ?slug=eq.<slug>&select=slug`;
+  - desktop, every venue save: `PATCH ?slug=eq.<slug>&select=slug`, `Prefer: return=representation`,
+    body `{ data }`;
+  - desktop, Delete venue (owner only): `DELETE ?slug=eq.<slug>&select=slug`, `Prefer:
+    return=representation`;
+  - phone, the venue list: `GET ?select=slug,name:data->>name,color:data->>color&order=id.asc`;
+  - phone, connect: `GET ?slug=eq.<slug>&select=slug,products:data->products`;
+  - phone, Site info: `GET ?slug=eq.<slug>&select=info:data->info`;
+  - phone, the product push (add product, pack size, link barcode): `GET ?slug=eq.<slug>&select=data`,
+    then the same PATCH as the desktop.
+- **37 places in the desktop save a venue** (24 calls of `dbSaveClient`, 13 of `dbSaveProducts`).
+  Both functions send the one PATCH above.
+- **No app upserts the table, and no write but the INSERT names a slug**, so nothing in either app
+  renames a venue.
+- **Live (read with the publishable key alone):** 1 row, id 5, `c_1775024388916`. Its `data` has 32
+  top-level fields (about 277 KB), `info` (the site access details) among them. Its `updated_at` reads
+  8 May 2026: nothing has set it since (backlog in `CLAUDE.md`).
+- **Found while reading:** Client info's Save sends nothing (backlog in `CLAUDE.md`).
+
+**Jeremy's decisions, 16 Dec 2026** (recorded in §3):
+- a client member gets no access to `ap_clients`; a client's reads come later, through published
+  reports (that pre-invite gate item stays);
+- an auditor reads and edits the whole venue record, `data.info` included (needed on site);
+- the keep-slug trigger;
+- the rest of §3 as written: SELECT and UPDATE `can_work(slug)`, INSERT and DELETE `is_owner()`;
+  TRUNCATE and the rest revoked; `anon` gets nothing;
+- the pre-invite gate (above): "make the backup owner-only" is ticked off (done in r102); "no login
+  other than the owner's until B5.6 is live" comes off once B5.6 is live.
+
+**Files:** `sql/b5-6-lock-ap-clients.sql`, `b5-6-verify.sql` (25 checks), `b5-6-rollback.sql`.
+- **What it does** (one transaction):
+  - drops the allow-all policy `public_all`;
+  - REVOKEs ALL from `anon`, TRUNCATE and MAINTAIN (Postgres 17+) included;
+  - leaves `authenticated` SELECT, INSERT, UPDATE and DELETE (Delete venue). TRUNCATE, REFERENCES,
+    TRIGGER and MAINTAIN are revoked;
+  - adds FOUR policies, all PERMISSIVE and TO `authenticated`, each calling one of B1's helpers:
+    - `ap_clients_venue_read`: FOR SELECT, USING `private.can_work(slug)`;
+    - `ap_clients_owner_insert`: FOR INSERT, WITH CHECK `(select private.is_owner())`;
+    - `ap_clients_venue_update`: FOR UPDATE, USING and WITH CHECK `private.can_work(slug)`;
+    - `ap_clients_owner_delete`: FOR DELETE, USING `(select private.is_owner())`;
+  - adds the function `private.ap_clients_keep_slug()` (SECURITY INVOKER, empty `search_path`; no role
+    may call it directly) and the trigger `ap_clients_keep_slug` (BEFORE UPDATE, FOR EACH ROW) that
+    runs it. Any update that changes `slug` is refused with `42501`, "B5.6: a venue's slug cannot
+    change once created", and a hint pointing here.
+- **The guard** refuses unless the table is exactly as B1 recorded it: the one allow-all policy;
+  `anon` and `authenticated` holding all 8 privileges (7 before Postgres 17), granted by the owner,
+  no grant option, no PUBLIC or column grant; no trigger of its own; `slug` of type `text` with
+  `UNIQUE (slug)`; `private.can_work` and `private.is_owner` there, SECURITY DEFINER and runnable by
+  `authenticated`; at least one owner login; and B5.6 not already run. The person running it must be
+  the table's owner.
+- **The proof** before COMMIT re-reads the policies, the privileges (inherited ones included), the
+  trigger's definition and the function's settings, and rolls the whole file back if any differs.
+- **Not touched:** the rows, the columns, the keys, the two foreign keys that point at it, RLS itself
+  (stays on), the id counter, the helpers, and the other seven tables.
+
+**What each login gets afterwards** (measured with the real desktop r106 and phone r105, below):
+- **the owner:** everything as today, every venue: the load, every save, Add venue, Delete venue,
+  the backup; on the phone the venue list, connect, Site info and the product push. A slug rename is
+  refused.
+- **an auditor of 1 Up:** 1 Up only, on both apps, every save included. Add venue, Delete venue and
+  the backup are refused in the app before any request; on the server an INSERT is refused `403` and
+  a DELETE deletes nothing.
+- **an auditor of another venue:** 1 Up is invisible. It is in neither app's list; connecting to it
+  says it is not visible to this login, and so does Site info; a save of it changes no row; the
+  phone's product push finds "no record" and sends no write.
+- **a client member, or a login with no profile:** no venue at all, on either app.
+- **a stranger (the publishable key alone):** `401` on everything; the desktop stays signed out and
+  the phone sends nothing.
+- **The Table Editor and the SQL Editor** still read, change and delete any row (row security does not
+  apply there), **except that a slug rename is refused there too**, by the trigger, the secret key
+  included. A deliberate rename, run in the SQL Editor as one query:
+  ```sql
+  alter table public.ap_clients disable trigger ap_clients_keep_slug;
+  update public.ap_clients set slug = '<new slug>' where slug = '<old slug>';
+  alter table public.ap_clients enable trigger ap_clients_keep_slug;
+  ```
+  `b5-6-verify.sql` fails check 11 while the trigger is off. The memberships and the phone counts
+  follow the rename (their foreign keys are `ON UPDATE CASCADE`); the venue's periods
+  (`ap_audit_sessions.client_slug`, no foreign key) and its invoice PDFs (`Invoices/<slug>/`) do not,
+  so a real rename must move those too, and the venue's own `id` inside `data` still names the old
+  slug (`clientSlug` is `'c_' + id`).
+
+**What the desktop shows when a venue save is refused:** the console logs `[AuditPro] r98 — WRITE DID
+NOT LAND: Venue data for …`, and the red banner reads "⚠ A save did NOT reach the database (Venue data
+for …) — your most recent change is not stored. ↺ Retry". The change stays in memory and is lost on
+reload. After B5.6 only a login whose access is removed while it is signed in can reach this (any
+other refused login never loads the venue), and the banner **stays**: the period save before it is
+refused too, so no later save lands to clear it.
+- **The B5.5→B5.6 gap is closed:** a client member, or an auditor of another venue, can no longer
+  open 1 Up at all (measured before and after).
+
+**The id counter:** Add venue draws a new id from the counter. `b5-6-verify.sql` check 15 watches it;
+with the counter closed to `authenticated`, Add venue fails (measured).
+
+**Tests** (a scratchpad harness against PGlite, which is Postgres; **619 checks pass**, and
+**70 deliberately broken copies** of the three files are each caught):
+- **The real apps.** Desktop r106: the whole inline script booted as the browser boots it, signed in
+  as each login. Phone r105: its venue list, connect, Site info and product push, lifted from the file.
+  Only `fetch` is replaced, by a translator to PostgREST's rules. The copy of the database has B1,
+  r105's SQL and B5.1–B5.5 applied from their real files, plus B1's two Worker functions and the
+  `updated_at` column, as live.
+- **The census:** the nine shapes above are derived from that code, and the 37 save calls from the
+  file's syntax tree.
+- Before the lock (a negative control): the verify fails exactly checks 2–6, 11, 12, 27 and 28; a
+  client member's desktop loads every venue; an auditor of another venue saves 1 Up; a login with no
+  profile reads 1 Up's site info on the phone; the owner can rename a slug; a client member can delete
+  a venue; a login with no profile can add one. So the lock and the trigger are each what stops it
+  afterwards.
+- After the lock, for the owner and a 1 Up auditor: the 14 actions that save a period (each both
+  re-saving and saving a new period), every venue and period save among them landing, no red banner,
+  1 Up's row holding exactly the venue as the app has it, no other venue's row changed (the auditor's
+  two master-catalogue saves in invoice import are refused `403`, as B5.3 decided); `dbSaveClient` and
+  `dbSaveProducts` directly; the phone's venue list, connect, Site info and product push (which
+  changes only `data.products`). The owner's Add venue: `201`, read back.
+- The load per login (the owner 3 venues of the copy's 3, a 1 Up auditor 1, an auditor of another
+  venue 1, an auditor of two venues 2, a client member 0, no profile 0), each answered `200`, with no
+  partial load and no red banner.
+- Refused (an auditor of another venue, a client member, a login with no profile): reading 1 Up
+  `200 []`; saving it `200 []` (no row changed); adding a venue `403`; deleting 1 Up deletes nothing;
+  TRUNCATE refused; on the phone the list, connect, Site info and the push as above. An auditor removed
+  while signed in: the period save `403`, the venue save changes no row, and the red banner stays.
+- Add venue and Delete venue: an auditor is refused in the app before any request, and by the server
+  (`403` for an INSERT; a DELETE deletes nothing), its own venue included. The owner adds a venue, and
+  deletes another through the real `confirmDeleteVenue`: its membership is removed by the foreign key
+  (`ON DELETE CASCADE`), its period is left tagged with the deleted slug (§6 note 7), its phone count
+  is left untagged (`ON DELETE SET NULL`, despite B5.4's "stays tagged" rule), and the owner's backup
+  carries both.
+- Slug renames: refused for the owner, a 1 Up auditor and an auditor of two venues through the API,
+  through the app's own `DB.patchResult`, in the SQL Editor as superuser and as an ordinary table
+  owner, and with the secret key. An update that keeps the slug still works. The deliberate-rename
+  steps above work, verify fails only check 11 meanwhile, and the rename carries the memberships and
+  counts but leaves the periods behind.
+- The stranger: L3 `401`; GET, POST, PATCH and DELETE `401`; TRUNCATE refused; the phone sends nothing.
+- The files: the result row; verify all 25 ok; a derived catalog diff (exactly 12 grants removed,
+  one policy dropped and four added, one function, one trigger, six comments; nothing else); a second
+  run refuses; the rollback restores the exact pre-state (the trigger and function gone) and keeps
+  venues saved or added meanwhile; 32 guard refusals (the owner check included), 7 failures of the
+  proof (three of them a typo in the file itself, which only the proof can stop) and 16 rollback
+  refusals (its owner check included) each change nothing; 53 verify mutations
+  each caught by exactly the right checks; the id counter, NOT NULL data, and the Postgres 15 branch.
+- L1–L4 below, run as written here: L2 and L3 both before and after the lock, L1 and L4 after it.
+- **What the broken copies found** (18 Dec 2026), each fixed before the final run:
+  - **one gap in the lock file itself:** the proof's check of the trigger function let a function
+    with no `search_path` setting through. With no setting, `proconfig` is NULL, the test came out
+    NULL, and `if NULL` does not raise. The file pins `search_path`, so what it creates was always
+    right, and the verify (check 12) catches an unpinned one afterwards; but the proof is meant to
+    stop it before COMMIT. Fixed with `coalesce(…, false)`, and tested both ways (the file with its
+    `search_path` line removed is refused; a copy without the `coalesce` is caught);
+  - **three gaps in the tests, none in the SQL:** the grantor guard was only ever reached after the
+    privilege guard had already refused, and no test gave the proof a wrong file, so dropping its
+    policy or trigger check went unnoticed. The three tests above now reach each one on its own.
+
+**After B5.6, older verify files report `ap_clients` as changed, by design:**
+- `sql/b5-5-verify.sql` fails checks 25, 26 and 27 (its "`ap_clients` still open" checks; 24, RLS
+  on, still passes);
+- `sql/b1-verify.sql` fails exactly the checks it fails now; checks 5, 7 and 31 (the list and counts of
+  functions in schema `private`) also name the keep-slug function;
+- `sql/r105-verify.sql` and `b5-1-verify.sql` to `b5-4-verify.sql` fail exactly the checks they fail
+  now.
+
+**Run order** (Jeremy, SQL Editor, the owner's dashboard):
+1. Optional, before the lock: run L2 and L3 once, as a baseline. L2 should print the line below;
+   L3 `200 [{"id":5}]`.
+2. Paste `sql/b5-6-lock-ap-clients.sql` → Run. Confirm the destructive-operation warning (the one
+   dropped policy). Expect one row: "B5.6 ap_clients locked | 1 | ap_clients_owner_delete (DELETE);
+   ap_clients_owner_insert (INSERT); ap_clients_venue_read (SELECT); ap_clients_venue_update (UPDATE)
+   | ap_clients_keep_slug (BEFORE UPDATE) | on | none | DELETE,INSERT,SELECT,UPDATE | 1". A red
+   "B5.6 NOT APPLIED" message means nothing changed: send it to Claude.
+3. Paste `sql/b5-6-verify.sql` → Run. Expect "all 25 checks ok".
+4. The live checks, which leave nothing behind:
+   - **L1 (desktop):** hard refresh. Signed in, no red banner, and 1 Up Sports Bar loads with its
+     products and period history. Finalise audit → **Download backup** completes, with clients 1.
+   - **L2 (desktop console):** re-saves 1 Up's venue record exactly as the server holds it (row 5,
+     read fresh; never the copy in memory, which has the master densities merged in), through the
+     policies and the trigger, and reads it back. Expect `read: true 200 1 | re-saved: true 200 | same
+     row: true | unchanged: true`.
+     ```js
+     (async () => { const g = await DB.getResult('ap_clients', '?slug=eq.c_1775024388916&select=*'); const m = g.rows[0]; const p = await DB.patchResult('ap_clients', '?slug=eq.' + encodeURIComponent(m.slug), { data: m.data }); const b = (await DB.getResult('ap_clients', '?slug=eq.' + encodeURIComponent(m.slug) + '&select=*')).rows[0]; console.log('read:', g.ok, g.status, g.rows.length, '| re-saved:', p.ok, p.status, '| same row:', b.id === m.id, '| unchanged:', JSON.stringify(b) === JSON.stringify(m)); })();
+     ```
+     "unchanged: true" compares the whole row, `updated_at` included, so nothing was rewritten. All
+     6,677 numbers in the live row come back from the browser exactly as stored (read 16 Dec 2026).
+   - **L3 (a stranger):** expect `401` and "permission denied for table ap_clients". Before the lock it
+     answers `200 [{"id":5}]`. Claude can run this one too.
+     ```js
+     const r = await fetch(SUPABASE_CONFIG.url + '/rest/v1/ap_clients?select=id&limit=1', { headers: { apikey: SUPABASE_CONFIG.key } }); console.log(r.status, await r.text());
+     ```
+   - **L4 (phone):** connect to 1 Up Sports Bar: the products load and search works, with no banner.
+     Open **Site info**: it shows. Both are reads only.
+   - **Not to test live:** Delete venue (it cannot be undone, and leaves periods and counts behind);
+     Add venue (it creates a row that would then need Delete venue); a slug rename; a phone product
+     push or a Client info edit (both change the live record). The harness covers each of them.
+
+**Roll back:** SQL Editor → `sql/b5-6-rollback.sql` → "B5.6 rolled back". It drops the trigger and its
+function, drops the four policies, and restores `public_all` and every grant exactly as B1 recorded
+them. No app change goes with B5.6, so there is nothing to revert first. Venues saved or added after
+the lock stay.
 
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of
@@ -1310,9 +1545,11 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
   venue from it and sees each venue's periods in the venue's own copy. Every period save they try is
   refused, but in 10 of the 14 actions that save a period the venue's own save to `ap_clients` lands
   right after it and clears the red banner, so the refusal goes unseen and the change is lost on the
-  next load (measured, §4 "B5.5");
+  next load (measured, §4 "B5.5"). B5.6 closes this once it is live (§4 "B5.6"), and this item then
+  comes off (Jeremy, 16 Dec 2026);
 - an escaping/injection pass;
-- make the backup owner-only;
+- ~~make the backup owner-only~~: **done in r102** (B3a). `runBackupExport` asks `authCheckOwner()`
+  before it reads a single table, and refuses anyone but the owner (ticked off 16 Dec 2026);
 - decide how clients get published reports.
 
 ## 5. Decisions made in B1 (kept)
@@ -1372,7 +1609,9 @@ baseline and ran r101's real request shapes against them.
      closes the cross-venue import risk that keeps `UNIQUE (code)` in place today (§5).
 7. **What a venue delete leaves behind** (read from the schema 30 Nov 2026, for r103). The desktop
    deletes only the venue's `ap_clients` row. r103 makes that owner-only in the app, matching §3's
-   `DELETE: is_owner()`; B5 is still what enforces it on the server.
+   `DELETE: is_owner()`; B5 is still what enforces it on the server: **B5.6's
+   `ap_clients_owner_delete`** (written 16 Dec 2026). Its harness deleted a venue through the real
+   desktop code with every table locked, and each item below behaved as described.
    - `ap_memberships`: removed with it (`ON DELETE CASCADE`).
    - `ap_audit_sessions`: **kept**. The table has no foreign key, so its rows still name the deleted
      slug. `dbLoadAll` attaches a period only to a venue with that slug, so they never show again,
