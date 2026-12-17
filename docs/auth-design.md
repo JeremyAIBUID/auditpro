@@ -139,10 +139,10 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3a** | App **r102**: sign-in on the **desktop**. Every desktop request carries the user's token. **Done: pushed and live 30 Nov 2026** (`01a21ae` + `67974f3`); Jeremy's 8 live checks all passed (see below). |
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
-| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): **Done: applied live and verified 16 Dec 2026** (`bd3caff`). Its first new period through the lock waits for the next real roll over ("B5.5 — lock `ap_audit_sessions`", below). **B5.6** (`ap_clients`, per venue, owner adds and deletes, clients read nothing, a slug is fixed): **written and harness-tested 16 Dec 2026, NOT run** ("B5.6 — lock `ap_clients`", below). |
+| **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): **Done: applied live and verified 16 Dec 2026** (`bd3caff`). Its first new period through the lock waits for the next real roll over ("B5.5 — lock `ap_audit_sessions`", below). **B5.6** (`ap_clients`, per venue, owner adds and deletes, clients read nothing, a slug is fixed): **Done: applied live and verified 18 Dec 2026** (`38e99b7`; "B5.6 — lock `ap_clients`", below). **B5 is complete: all six tables are locked.** |
 | **B6** | Close-out. |
 
-**Status as of 16 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5.1, B5.2, B5.3, B5.4 and B5.5 are done. B3a (r102, desktop sign-in) went live on
+**Status as of 18 Dec 2026: B0, B1, B2, B3a, B3b, B4 and B5 (B5.1–B5.6) are done. Next is B6 (close-out). B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -153,7 +153,7 @@ passed 11 Dec 2026** ("r105 — count identity", below). It fixes that overwrite
 step 2. B5.1 (`ap_products`, deny all) was applied live and verified on 15 Dec 2026 (below). B5.2
 (`ap_batches`, owner only) was applied live and verified on 15 Dec 2026, and its owner-save check passed
 on r106 the same day (below). B5.3 (`ap_master_products`, read: staff, write: owner) was applied live
-and verified on 15 Dec 2026 (below). B5.4 (`ap_mobile_counts`) was applied and verified on 16 Dec 2026 (below); its phone check L4 waits for the next real Accept & sync. B5.5 (`ap_audit_sessions`) was applied and verified on 16 Dec 2026 (below); its first new period through the lock waits for the next real roll over. B5.6 (`ap_clients`, last) is written and harness-tested, NOT run (below).**
+and verified on 15 Dec 2026 (below). B5.4 (`ap_mobile_counts`) was applied and verified on 16 Dec 2026 (below); its phone check L4 waits for the next real Accept & sync. B5.5 (`ap_audit_sessions`) was applied and verified on 16 Dec 2026 (below); its first new period through the lock waits for the next real roll over. B5.6 (`ap_clients`, last) was applied and verified on 18 Dec 2026 (below), so every table is locked: the publishable key alone gets `401` on all eight.**
 
 ### B5.1 — lock `ap_products` (written 14 Dec 2026; applied live and verified 15 Dec 2026)
 §3 says **deny all (legacy)**, so B5.1 adds **no** policy, for any role. The owner's login is
@@ -1000,7 +1000,8 @@ against a fake server, never copied by hand.
   cleaned up in the Table Editor (§6 note 7);
 - every insert and update must leave the period tagged;
 - the keep-venue trigger;
-- on the pre-invite gate (above): no login other than the owner's until B5.6 is live.
+- on the pre-invite gate (above): no login other than the owner's until B5.6 is live (removed
+  18 Dec 2026, when B5.6 went live).
 
 **Files:** `sql/b5-5-lock-ap-audit-sessions.sql`, `b5-5-verify.sql` (23 checks), `b5-5-rollback.sql`.
 - **What it does** (one transaction):
@@ -1060,7 +1061,8 @@ that venue is ever refused):
   deletes, invoice import, finalise, the Finalise page, roll over, reopen, re-close, amend closing),
   and the banner is gone a moment later. It stays up in the other four (sales import, stock
   adjustment, and the two on-load saves). Either way the period change is lost on the next load,
-  because the table copy wins. Hence the pre-invite gate item above. B5.6 closes the gap for a login
+  because the table copy wins. Hence the pre-invite gate item above (removed 18 Dec 2026, when B5.6
+  went live). B5.6 closes the gap for a login
   with no venue, since its `ap_clients` save will be refused too. That a later successful write
   clears an earlier failure's banner is r98's own behaviour, older than B5, and not changed here.
 
@@ -1184,7 +1186,7 @@ again, so it is left as it is.
 policies and the trigger. Until the roll over, saving a NEW period through the lock is tested only in
 the harness.
 
-### B5.6 — lock `ap_clients` (written 16 Dec 2026, NOT run)
+### B5.6 — lock `ap_clients` (written 16 Dec 2026, applied live and verified 18 Dec 2026)
 §3, with Jeremy's decisions of 16 Dec 2026, says **SELECT / UPDATE: `can_work(slug)`; INSERT / DELETE:
 `is_owner()`; a client member reads nothing; a venue's slug never changes.** The owner reads, saves,
 adds and deletes every venue; an auditor reads and saves their own venue only. It is the last B5 step.
@@ -1225,7 +1227,7 @@ phone r105 run against a fake server, never copied by hand.
 - the rest of §3 as written: SELECT and UPDATE `can_work(slug)`, INSERT and DELETE `is_owner()`;
   TRUNCATE and the rest revoked; `anon` gets nothing;
 - the pre-invite gate (above): "make the backup owner-only" is ticked off (done in r102); "no login
-  other than the owner's until B5.6 is live" comes off once B5.6 is live.
+  other than the owner's until B5.6 is live" comes off once B5.6 is live (it came off on 18 Dec 2026).
 
 **Files:** `sql/b5-6-lock-ap-clients.sql`, `b5-6-verify.sql` (25 checks), `b5-6-rollback.sql`.
 - **What it does** (one transaction):
@@ -1395,6 +1397,32 @@ function, drops the four policies, and restores `public_all` and every grant exa
 them. No app change goes with B5.6, so there is nothing to revert first. Venues saved or added after
 the lock stay.
 
+**Applied live and verified, 18 Dec 2026 (about 05:00 NZDT). All run by Claude in the claude.ai chat:**
+- **Lock:** "B5.6 ap_clients locked | 1 | ap_clients_owner_delete (DELETE); ap_clients_owner_insert
+  (INSERT); ap_clients_venue_read (SELECT); ap_clients_venue_update (UPDATE) | ap_clients_keep_slug
+  (BEFORE UPDATE)" (the row as reported). The file was byte-identical to `38e99b7`, and the
+  destructive-operation warning was confirmed.
+- **Verify:** all 25 checks ok, the whole-schema checks included.
+- **L3 (a stranger):** immediately before the lock, `ap_clients` answered `200` with the full row.
+  After it, the publishable key alone gets `401` on all eight tables: `ap_clients`,
+  `ap_audit_sessions`, `ap_mobile_counts`, `ap_master_products`, `ap_batches`, `ap_products`,
+  `ap_profiles` and `ap_memberships`.
+  - Claude Code ran the same probe again (read-only, the publishable key alone, at 17 Dec 16:10:34
+    UTC, 18 Dec 05:10 NZDT): `401` and `42501` on all eight.
+- **The venue's data did not change:** the sha256 of `data` (first 16 hex digits) read
+  `2a1bd0bb7ed639ff` before the lock and again after L2.
+- **L1 (desktop r106, signed in as the owner, in Claude's browser pane):** no banner; 1 Up loads with
+  60 products, 3 periods and 10 deliveries. The owner's reads of all seven backup tables answered
+  `200` (clients 1, sessions 3, master 66, batches 1, profiles 1, memberships 0, mobile_counts 2). The
+  backup file itself was not downloaded.
+- **L2:** "read: true 200 1 | re-saved: true 200 | same row: true | unchanged: true".
+- **L4 (phone r105):** the venue list loads; "Connected to 1 Up Sports Bar · 60 products"; Site info
+  opens.
+- **B5.6 is done, and with it B5:** every table is locked, and the pre-invite gate item "no login
+  other than the owner's until B5.6 is live" came off (Jeremy, 18 Dec 2026). Still pending from
+  earlier steps: B5.4's L4 (the next real Accept & sync) and B5.5's first new period (the next real
+  roll over).
+
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of
 `31812e3` succeeded. On 9 Dec both pages served the r104 stamps. Jeremy ran the checks on 9 Dec 2026:
@@ -1540,13 +1568,6 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
 - show a visible message when a master save is refused, not just a console warning. Since B5.3,
   master writes are owner-only (§6 note 3, decided 15 Dec 2026), so an auditor's density or product
   edit stays in the venue's own products and never reaches master;
-- **no login other than the owner's until B5.6 is live** (decided by Jeremy, 16 Dec 2026). Between B5.5
-  and B5.6, `ap_clients` is still open: a client member, or a login with no venue, still loads every
-  venue from it and sees each venue's periods in the venue's own copy. Every period save they try is
-  refused, but in 10 of the 14 actions that save a period the venue's own save to `ap_clients` lands
-  right after it and clears the red banner, so the refusal goes unseen and the change is lost on the
-  next load (measured, §4 "B5.5"). B5.6 closes this once it is live (§4 "B5.6"), and this item then
-  comes off (Jeremy, 16 Dec 2026);
 - an escaping/injection pass;
 - ~~make the backup owner-only~~: **done in r102** (B3a). `runBackupExport` asks `authCheckOwner()`
   before it reads a single table, and refuses anyone but the owner (ticked off 16 Dec 2026);
@@ -1610,7 +1631,7 @@ baseline and ran r101's real request shapes against them.
 7. **What a venue delete leaves behind** (read from the schema 30 Nov 2026, for r103). The desktop
    deletes only the venue's `ap_clients` row. r103 makes that owner-only in the app, matching §3's
    `DELETE: is_owner()`; B5 is still what enforces it on the server: **B5.6's
-   `ap_clients_owner_delete`** (written 16 Dec 2026). Its harness deleted a venue through the real
+   `ap_clients_owner_delete`** (live since 18 Dec 2026). Its harness deleted a venue through the real
    desktop code with every table locked, and each item below behaved as described.
    - `ap_memberships`: removed with it (`ON DELETE CASCADE`).
    - `ap_audit_sessions`: **kept**. The table has no foreign key, so its rows still name the deleted
