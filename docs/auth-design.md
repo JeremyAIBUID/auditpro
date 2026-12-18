@@ -140,9 +140,9 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): **Done: applied live and verified 16 Dec 2026** (`bd3caff`). Its first new period through the lock waits for the next real roll over ("B5.5 — lock `ap_audit_sessions`", below). **B5.6** (`ap_clients`, per venue, owner adds and deletes, clients read nothing, a slug is fixed): **Done: applied live and verified 18 Dec 2026** (`38e99b7`; "B5.6 — lock `ap_clients`", below). **B5 is complete: all six tables are locked.** |
-| **B6** | Close-out. **In progress:** Step 1 (the read-only survey) done 18 Dec 2026, with public sign-ups turned off, the old `audit-proxy` Worker deleted and an Anthropic spend limit set; **B6.1** (new tables, counters and functions start locked) and the Worker's AI-route limits written 19 Dec 2026, NOT run or deployed (see "B6" below, and §7 "B6"). |
+| **B6** | Close-out. **In progress:** Step 1 (the read-only survey) done 18 Dec 2026, with public sign-ups turned off, the old `audit-proxy` Worker deleted and an Anthropic spend limit set; **B6.1** (new tables, counters and functions start locked) **applied live and verified 19 Dec 2026** (`e00b0a7`); the Worker's AI-route limits written 19 Dec 2026, NOT deployed (see "B6" below, and §7 "B6"). |
 
-**Status as of 19 Dec 2026: B0, B1, B2, B3a, B3b, B4 and B5 (B5.1–B5.6) are done. B6 (close-out) is in progress: Step 1 done 18 Dec 2026, B6.1 and the Worker change written 19 Dec 2026, not run or deployed ("B6", below). B3a (r102, desktop sign-in) went live on
+**Status as of 19 Dec 2026: B0, B1, B2, B3a, B3b, B4 and B5 (B5.1–B5.6) are done. B6 (close-out) is in progress: Step 1 done 18 Dec 2026, B6.1 applied live and verified 19 Dec 2026, and the Worker change written the same day, not deployed ("B6", below). B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -1423,7 +1423,7 @@ the lock stay.
   earlier steps: B5.4's L4 (the next real Accept & sync) and B5.5's first new period (the next real
   roll over).
 
-### B6 — close-out (Step 1 done 18 Dec 2026; B6.1 and the Worker change written 19 Dec 2026, NOT run or deployed)
+### B6 — close-out (Step 1 done 18 Dec 2026; B6.1 applied live and verified 19 Dec 2026; the Worker change written 19 Dec 2026, NOT deployed)
 
 **Step 1, the read-only survey (17–18 Dec 2026).** Claude Code probed what the publishable key alone
 can reach (17 Dec 2026, about 16:25 UTC), and the claude.ai chat read the dashboards and ran a
@@ -1480,7 +1480,7 @@ read-only survey query in the SQL Editor (18 Dec 2026). What it found:
 cannot be undone and gains nothing; locked, no key or login reaches it, and its 10 stale rows stay
 readable in the Table Editor.
 
-#### B6.1 — new tables, counters and functions start locked (written 19 Dec 2026, NOT run)
+#### B6.1 — new tables, counters and functions start locked (written, applied live and verified 19 Dec 2026)
 
 Files: `sql/b6-1-default-privileges.sql`, `sql/b6-1-verify.sql` (14 checks), `sql/b6-1-rollback.sql`.
 
@@ -1539,7 +1539,11 @@ needed sharper tests first: an extra grant to another role, and verify checks fe
 - after B6.1, each of 13 single changes fails exactly its own verify check, and no other.
 
 **To run it (Jeremy):**
-1. SQL Editor → New query → paste the WHOLE `sql/b6-1-default-privileges.sql` → Run. Expect one row:
+1. SQL Editor → New query → paste the WHOLE `sql/b6-1-default-privileges.sql` → Run.
+   - Supabase may first show a dialog saying the query "creates a table without enabling RLS"
+     (`b6_1_before`). That is the file's own temporary table, dropped at commit: choose **Run without
+     RLS**, so the file runs unmodified (seen live 19 Dec 2026).
+   - Expect one row:
    `B6.1 new objects start locked`, new tables and new sequences in public "anon none,
    authenticated none", new functions "anon none, authenticated none, PUBLIC none (all schemas)",
    service_role "unchanged", tables by owner "postgres 8", and supabase_admin's defaults listed.
@@ -1549,11 +1553,26 @@ needed sharper tests first: an extra grant to another role, and verify checks fe
    new, and the publishable key alone still gets `401` on all eight tables (Claude can probe it).
 
 **Rollback:** `sql/b6-1-rollback.sql` (one transaction; expect "B6.1 rolled back"). Objects made while
-B6.1 was on keep the locked privileges they were born with.
+B6.1 was on keep the locked privileges they were born with. The rollback makes the same temporary
+table, so the same dialog may appear: choose **Run without RLS**.
+
+**Applied live and verified, 19 Dec 2026** (about 09:15 NZDT; run by Claude in the claude.ai chat):
+- The file was byte-identical to `e00b0a7`. Supabase's new pre-run dialog ("creates a table without
+  enabling RLS … `b6_1_before`") appeared; "Run without RLS" ran the file unmodified.
+- The result row: "B6.1 new objects start locked | anon none, authenticated none | anon none,
+  authenticated none | anon none, authenticated none, PUBLIC none (all schemas)" (new tables, new
+  sequences, new functions).
+- `b6-1-verify.sql`: all 14 checks ok. Checks 9, 10 and 14 also cover the columns the report did
+  not quote: `service_role`'s defaults, `supabase_admin`'s, and every table owned by `postgres` with
+  RLS on.
+- The publishable key alone: `401` on all eight tables (re-probed by the chat).
+- No older verify file reads default privileges, so none of them changes its answer.
+- **B6.1 is done.** No existing object changed, so no app check was needed. From now on a new
+  table, counter or function starts locked: the rule above.
 
 **The Worker change:** §7 "B6".
 
-**Still to do in B6:** `sql/b6-final-verify.sql` (one read-only check of the whole end state) and
+**Still to do in B6:** deploy the Worker change (§7 "B6"); `sql/b6-final-verify.sql` (one read-only check of the whole end state) and
 `docs/security-summary.md` (one page: who can do what, how to add an auditor, rollback per step,
 backup and restore); delete `B4-LIVE-CHECK.pdf` (backlog); two-factor sign-in on the Supabase,
 Cloudflare, GitHub and Anthropic accounts; whether the old GitHub token was revoked (CLAUDE.md,
