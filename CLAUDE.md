@@ -259,44 +259,38 @@ Each exists because skipping it once shipped a defect or a false claim.
    check and CORS `*`, never called by anything in the repo; it had no bindings or secrets, so it could
    not spend. The account now holds only `auditpro-proxi`, its bindings intact.
 8. **Leaked-password protection is Pro only: warning accepted on Free** (Jeremy, 19 Dec 2026). The
-   Security Advisor's WARN stays. Instead the minimum password length is 12 (backlog item 7).
+   Security Advisor's WARN stays. Instead the minimum password length was raised from 6 to 12 on
+   19 Dec 2026 (by the claude.ai chat, with Jeremy's approval; re-read as 12). It applies to
+   passwords set from then on; existing passwords are unaffected.
 
 ## Backlog
 Small jobs, done by hand. Remove an item once it is done and checked.
-1. **Delete `B4-LIVE-CHECK.pdf` from Storage** (Supabase → Storage → bucket `Invoices` → folder
-   `c_1775024388916`). B4's live upload check wrote it on 10 Dec 2026 (`docs/auth-design.md` §7).
-   It is a test file: it was uploaded from the console, so no invoice links to it.
-2. **Fix the cocktail-batch Delete button.** Each batch card's Delete calls `deleteBatch(id)`, which
+1. **Fix the cocktail-batch Delete button.** Each batch card's Delete calls `deleteBatch(id)`, which
    does not exist: the click throws a console error and nothing is deleted (pre-existing, found
    15 Dec 2026). The fix should drop the batch from `batches` and save the list with
    `dbSaveBatches()`: every batch lives in row 1, and since B5.2 `authenticated` has no DELETE on
    `ap_batches`.
-3. **Make the repo private, later. No action now.** Jeremy decided on 16 Dec 2026 that the repo
+2. **Make the repo private, later. No action now.** Jeremy decided on 16 Dec 2026 that the repo
    stays PUBLIC for now. GitHub Free turns off Pages for a private repo, which would take both apps
    offline. The plan is to upgrade to GitHub Pro first, then switch the repo to private; Pages keeps
    working on Pro. Until then every public-repo rule stands: no venue-data backups and no key values
    in the repo. Going private later will not unpublish what was already public: existing clones and
    forks keep the history (Security item 2).
-4. **Fix Client info's Save: it sends nothing** (pre-existing, found 16 Dec 2026 in B5.6's census).
+3. **Fix Client info's Save: it sends nothing** (pre-existing, found 16 Dec 2026 in B5.6's census).
    Edit writes each field into the venue in memory (`activeClient.info…`, on change), and Save
    (`toggleClientInfoEdit`) only redraws the page. The edit reaches the server only if some other
    venue save happens later in the same session (it sends the whole venue); otherwise a reload loses
    it. The fix: Save calls `dbSaveClient(activeClient)` and reports a failure like every other save.
-5. **Narrow the phone's product push (a lost-update risk).** `pushProductToSupabase` reads the whole
+4. **Narrow the phone's product push (a lost-update risk).** `pushProductToSupabase` reads the whole
    venue (`select=data`), changes `products`, and PATCHes the whole `data` back. A desktop save that
    lands between that read and that write is overwritten (Jeremy, 16 Dec 2026). Read in the code, not
    measured: the reverse also holds, since every desktop save sends the whole venue as the desktop
    loaded it, so it overwrites a phone push made after that load. Fix later with a narrower write
    (only the one product).
-6. **`ap_clients.updated_at` is never set.** The live row reads 8 May 2026 although it has been saved
+5. **`ap_clients.updated_at` is never set.** The live row reads 8 May 2026 although it has been saved
    many times since: no app sends it and no trigger sets it. Fix later, in the app or with a trigger;
    a trigger on `ap_clients` would be a second one beside B5.6's keep-slug trigger, so B5.6's verify
    (check 11) and its rollback guard would have to be updated with it.
-7. **Set Auth's minimum password length to 12** (decided by Jeremy, 19 Dec 2026, in place of
-   leaked-password protection, which needs the Pro plan; Jeremy has it applied in the dashboard:
-   Authentication → the Email provider's password settings). It applies to passwords set from then
-   on. Remove this item once it is confirmed applied.
-
 ---
 
 ## Supabase Schema

@@ -3076,7 +3076,7 @@ Desktop only. Not a B step: B5.2's live check L2 found it (`docs/auth-design.md`
   −1 (the r105 snapshot is 0); the comment was reworded.
 
 ### Deliberately NOT in this build
-- `deleteBatch`: the batch card's Delete still throws (CLAUDE.md backlog 2).
+- `deleteBatch`: the batch card's Delete still throws (CLAUDE.md backlog; item 1 since 19 Dec 2026).
 - `DB.keyCol` has the same prototype-name quirk for a name like `toString`. No table has such a
   name, and none of its values is falsy, so it is left as it is.
 

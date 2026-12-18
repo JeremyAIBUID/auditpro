@@ -1437,7 +1437,7 @@ read-only survey query in the SQL Editor (18 Dec 2026). What it found:
   for `service_role`, so no browser login can list, read, write or delete a file there: only the
   Worker can (with the secret key), and the app opens PDFs through the signed links it returns. A
   stranger's probes: the bucket list is empty, `Invoices` answers "Bucket not found", the public URL
-  is refused. 8 objects, all under `c_1775024388916/`, `B4-LIVE-CHECK.pdf` among them (backlog). Nothing
+  is refused. 8 objects, all under `c_1775024388916/`, `B4-LIVE-CHECK.pdf` among them (deleted 19 Dec 2026). Nothing
   at the never-reuse path `c_1775024388916/94681023.pdf` (CLAUDE.md, Security item 2).
 - **Default privileges:** Supabase's defaults give `anon` and `authenticated` ALL rights on every NEW
   table, sequence and function in `public`, for objects made by `postgres` and by `supabase_admin`.
@@ -1472,9 +1472,15 @@ read-only survey query in the SQL Editor (18 Dec 2026). What it found:
 - **Leaked-password protection is Pro only** (Supabase's docs: "Leaked password protection is
   available on the Pro Plan and above."). Jeremy accepted the Advisor's warning on Free
   (19 Dec 2026).
-- **Minimum password length 12** (decided by Jeremy, 19 Dec 2026; Jeremy has it applied in the
-  dashboard: Authentication → the Email provider's password settings). It applies to passwords set
-  from then on.
+- **Minimum password length 12** (decided by Jeremy, 19 Dec 2026; set 19 Dec 2026, about 09:26 NZDT,
+  by the claude.ai chat with Jeremy's approval: Authentication → the Email provider → Minimum
+  password length 6 → 12, "Successfully updated settings", re-read as 12). It applies to passwords
+  set or changed from then on; existing passwords are unaffected. `/auth/v1/settings` afterwards:
+  `disable_signup` true, email on, `mailer_autoconfirm` false.
+- **`B4-LIVE-CHECK.pdf` deleted** (19 Dec 2026, about 09:26 NZDT, by the claude.ai chat with Jeremy's
+  approval, in the dashboard: "Successfully deleted 1 file"). Left in `c_1775024388916/`:
+  `94774304.pdf`, `94783679.pdf`, `94784557.pdf`, `94784558.pdf`, `94796190.pdf`, `94807583.pdf`
+  and the `INV` folder. The never-reuse path `c_1775024388916/94681023.pdf` is still empty.
 
 **Decided by Jeremy, 19 Dec 2026: keep `ap_products` locked** (B5.1) rather than drop it. Dropping
 cannot be undone and gains nothing; locked, no key or login reaches it, and its 10 stale rows stay
@@ -1574,7 +1580,7 @@ table, so the same dialog may appear: choose **Run without RLS**.
 
 **Still to do in B6:** `sql/b6-final-verify.sql` (one read-only check of the whole end state) and
 `docs/security-summary.md` (one page: who can do what, how to add an auditor, rollback per step,
-backup and restore); delete `B4-LIVE-CHECK.pdf` (backlog); two-factor sign-in on the Supabase,
+backup and restore); two-factor sign-in on the Supabase,
 Cloudflare, GitHub and Anthropic accounts; whether the old GitHub token was revoked (CLAUDE.md,
 Security item 3); the two live checks still pending from B5 (B5.4's L4, B5.5's first new period);
 and the Worker's W4, the next real invoice read by the AI (§7 "B6").
@@ -2079,7 +2085,7 @@ B4 (`c308c10`) is live, with `AUTH_MODE` = `enforce`. Recorded 14 Dec 2026.
   - `POST /` with `{}` and no token → `401 auth_required`.
   - The preflight still answers `200` with `Access-Control-Allow-Headers: Content-Type, Authorization`.
 - **The upload check left one test file:** `Invoices/c_1775024388916/B4-LIVE-CHECK.pdf`. It was
-  uploaded from the console, so no invoice links to it. Deleting it is on the backlog (CLAUDE.md).
+  uploaded from the console, so no invoice links to it. Deleted 19 Dec 2026 (B6, §4).
 - **Roll back:** set `AUTH_MODE` back to `report` and Deploy. The Worker is then B2 exactly.
 
 ### B6 — what the AI route accepts (written, deployed live and verified 19 Dec 2026)
