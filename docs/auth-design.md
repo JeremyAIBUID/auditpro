@@ -140,9 +140,9 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): **Done: applied live and verified 16 Dec 2026** (`bd3caff`). Its first new period through the lock waits for the next real roll over ("B5.5 — lock `ap_audit_sessions`", below). **B5.6** (`ap_clients`, per venue, owner adds and deletes, clients read nothing, a slug is fixed): **Done: applied live and verified 18 Dec 2026** (`38e99b7`; "B5.6 — lock `ap_clients`", below). **B5 is complete: all six tables are locked.** |
-| **B6** | Close-out. |
+| **B6** | Close-out. **In progress:** Step 1 (the read-only survey) done 18 Dec 2026, with public sign-ups turned off, the old `audit-proxy` Worker deleted and an Anthropic spend limit set; **B6.1** (new tables, counters and functions start locked) and the Worker's AI-route limits written 19 Dec 2026, NOT run or deployed (see "B6" below, and §7 "B6"). |
 
-**Status as of 18 Dec 2026: B0, B1, B2, B3a, B3b, B4 and B5 (B5.1–B5.6) are done. Next is B6 (close-out). B3a (r102, desktop sign-in) went live on
+**Status as of 19 Dec 2026: B0, B1, B2, B3a, B3b, B4 and B5 (B5.1–B5.6) are done. B6 (close-out) is in progress: Step 1 done 18 Dec 2026, B6.1 and the Worker change written 19 Dec 2026, not run or deployed ("B6", below). B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -1423,6 +1423,142 @@ the lock stay.
   earlier steps: B5.4's L4 (the next real Accept & sync) and B5.5's first new period (the next real
   roll over).
 
+### B6 — close-out (Step 1 done 18 Dec 2026; B6.1 and the Worker change written 19 Dec 2026, NOT run or deployed)
+
+**Step 1, the read-only survey (17–18 Dec 2026).** Claude Code probed what the publishable key alone
+can reach (17 Dec 2026, about 16:25 UTC), and the claude.ai chat read the dashboards and ran a
+read-only survey query in the SQL Editor (18 Dec 2026). What it found:
+- **Public sign-ups were ON** (`/auth/v1/settings`: `disable_signup: false`), although the docs said
+  they were off. It was not a hole: a self-made login gets no `ap_profiles` row, so under B5 it
+  reaches nothing, and the Worker refuses it as not staff. Email confirmation was required, email was
+  the only provider, and anonymous and SAML sign-in were off.
+- **Logins:** 1 (the owner), 0 unconfirmed, 0 without a profile, 0 with an MFA factor.
+- **Storage:** the `Invoices` bucket is private, and `storage.objects` has only four policies, all
+  for `service_role`, so no browser login can list, read, write or delete a file there: only the
+  Worker can (with the secret key), and the app opens PDFs through the signed links it returns. A
+  stranger's probes: the bucket list is empty, `Invoices` answers "Bucket not found", the public URL
+  is refused. 8 objects, all under `c_1775024388916/`, `B4-LIVE-CHECK.pdf` among them (backlog). Nothing
+  at the never-reuse path `c_1775024388916/94681023.pdf` (CLAUDE.md, Security item 2).
+- **Default privileges:** Supabase's defaults give `anon` and `authenticated` ALL rights on every NEW
+  table, sequence and function in `public`, for objects made by `postgres` and by `supabase_admin`.
+  B5 locked the tables that exist; the next one would be born open. This is B6.1 (below).
+- **The rest of the database:** RLS on all 8 tables; no table in the Realtime publication;
+  extensions `pg_stat_statements`, `pgcrypto`, `plpgsql`, `supabase_vault`, `uuid-ossp`; no login
+  role beyond Supabase's own; the 4 SECURITY DEFINER functions are B1's helpers, each with
+  `search_path=""`. The REST API's root needs the secret key; schema `private` is not exposed; the two
+  Worker RPCs refuse the publishable key alone; GraphQL is not enabled.
+- **Old keys:** both legacy JWT keys from git history answer `401` "Legacy API keys are disabled":
+  disabled, not deleted.
+- **Security Advisor:** 1 WARN, leaked-password protection off; 1 INFO, `ap_products` has RLS and no
+  policy (B5.1, by design). **Performance Advisor:** 2 INFO, unused indexes on the foreign keys of
+  `ap_memberships` and `ap_mobile_counts`: kept (a foreign key without an index makes a venue
+  delete scan the whole table).
+- **A second Cloudflare Worker, `audit-proxy`,** was still deployed: an old relay from April, with
+  no login check and CORS `*`, that nothing in the repo or its history ever called. It had no
+  bindings and no secrets, so its Anthropic key was undefined and it could not spend.
+- **The Worker `auditpro-proxi`:** with no login every route answers `401 auth_required` (B4). It
+  had no model allowlist and no cap on a request's size or text, and no rate limit: the Worker change
+  below.
+
+**Done in B6 so far:**
+- **Public sign-ups turned OFF** (18 Dec 2026, by the claude.ai chat: Authentication → "Allow new
+  users to sign up" off). `/auth/v1/settings` now answers `disable_signup: true`; email confirmation is
+  still on. New logins are made by the owner in the dashboard.
+- **`audit-proxy` deleted** (18 Dec 2026, about 06:28 NZDT, by the claude.ai chat through the
+  Cloudflare API: `200`, success). The account now holds only `auditpro-proxi`, whose bindings are
+  intact.
+- **Anthropic monthly spend limit set** (Jeremy, 18 Dec 2026): the backstop for AI spend, since the
+  Worker has no rate limit.
+- **Leaked-password protection is Pro only** (Supabase's docs: "Leaked password protection is
+  available on the Pro Plan and above."). Jeremy accepted the Advisor's warning on Free
+  (19 Dec 2026).
+- **Minimum password length 12** (decided by Jeremy, 19 Dec 2026; Jeremy has it applied in the
+  dashboard: Authentication → the Email provider's password settings). It applies to passwords set
+  from then on.
+
+**Decided by Jeremy, 19 Dec 2026: keep `ap_products` locked** (B5.1) rather than drop it. Dropping
+cannot be undone and gains nothing; locked, no key or login reaches it, and its 10 stale rows stay
+readable in the Table Editor.
+
+#### B6.1 — new tables, counters and functions start locked (written 19 Dec 2026, NOT run)
+
+Files: `sql/b6-1-default-privileges.sql`, `sql/b6-1-verify.sql` (14 checks), `sql/b6-1-rollback.sql`.
+
+**What it changes:** only the default privileges of `postgres`, the role the SQL Editor (and the
+Table Editor) runs as. A default privilege applies to objects created afterwards, so **no existing
+table, counter, function, policy, trigger or grant changes**.
+- New tables in `public`: nothing for `anon` or `authenticated` (they got ALL, MAINTAIN included).
+- New sequences (id counters) in `public`: nothing for either (they got SELECT, UPDATE, USAGE).
+- New functions in `public`: nothing for either (they got EXECUTE).
+- New functions `postgres` makes in ANY schema: no EXECUTE for PUBLIC. Postgres lets every role run a
+  new function, and that can be switched off only for all schemas at once. B1, B5.5 and B5.6 already
+  revoked it by hand from each function they made.
+- `service_role` keeps its defaults, and so does `postgres` itself.
+
+**What it leaves:** `supabase_admin`'s defaults, which the SQL Editor may not change (`postgres` is
+not a member of `supabase_admin`). They apply only to objects that role makes, which is Supabase's
+own platform work; the result row lists the owner of every table in `public`, and the verify checks
+they are all `postgres`.
+
+**What it means from then on (the rule for a new table):** it is reachable by no browser until a
+step grants it. Grant `authenticated` what the apps need, enable RLS and add policies (the B5
+pattern), and grant EXECUTE to `authenticated` on any function an app or the Worker must call. Until
+then the API answers "permission denied". Install extensions into schema `extensions` (Supabase's
+default), never `public`.
+
+**The guard** refuses, changing nothing and printing what it found, unless `postgres`'s defaults are
+exactly what the survey found (and what the rollback restores): `anon` and `authenticated` each hold
+ALL on new tables (8 privileges on Postgres 17+, 7 before), SELECT, UPDATE, USAGE on new sequences
+and EXECUTE on new functions, granted by `postgres`, without grant option; and `postgres` has no
+default of its own for all schemas. It also refuses an editor that is not `postgres`, and a second run.
+
+**The proof, before commit:** every default entry of every role compared with the list before the
+change: exactly `anon`'s and `authenticated`'s 24 entries gone, exactly one entry added
+(`postgres:EXECUTE`, all schemas), nothing else moved. Then it makes a test table (with its counter)
+and a test function in `public` and one in `private`, checks that neither `anon` nor
+`authenticated` may use any of them and that `service_role` still may use those in `public`, and
+undoes all three before going on.
+
+**Tests** (local Postgres 17, the live state as of 18 Dec 2026 built from the real B1, r105 and
+B5.1–B5.6 files, plus Supabase's default privileges for `postgres` and `supabase_admin`): 114/114 checks
+passed, and 24 of 24 deliberately broken copies were caught, each by the check that matches it (three
+needed sharper tests first: an extra grant to another role, and verify checks fed one change at a time):
+- before: a new table, counter and function are open to both roles (the survey's finding,
+  reproduced), and the verify fails exactly checks 1–7;
+- after: a new table, counter and function in `public`, a function in `private` and one in a new
+  schema: nothing for `anon` or `authenticated` (through the API: `42501` for the publishable key and
+  for the owner's login); `service_role` keeps all of it in `public`;
+- no existing object changed (every relation, column, function, schema, policy and trigger compared),
+  the owner, an auditor and the publishable key reach what they did (spot-checked), and `b5-6-verify.sql`
+  gives the same rows before and after;
+- the guard refuses 11 other starting states and changes nothing (and the proof stops a 12th:
+  `service_role` missing from the defaults); the proof refuses 9 broken files;
+  the rollback restores every default entry exactly, refuses a second run and any state B6.1 did not
+  leave, and its proof refuses 3 broken files; the pre-17 branch (7 privileges) applies and rolls back
+  exactly;
+- after B6.1, each of 13 single changes fails exactly its own verify check, and no other.
+
+**To run it (Jeremy):**
+1. SQL Editor → New query → paste the WHOLE `sql/b6-1-default-privileges.sql` → Run. Expect one row:
+   `B6.1 new objects start locked`, new tables and new sequences in public "anon none,
+   authenticated none", new functions "anon none, authenticated none, PUBLIC none (all schemas)",
+   service_role "unchanged", tables by owner "postgres 8", and supabase_admin's defaults listed.
+   A red "B6.1 NOT APPLIED" means nothing changed: send the message to Claude.
+2. Paste `sql/b6-1-verify.sql` → Run. Expect "all 14 checks ok".
+3. No app check is needed: nothing that exists changes. A desktop hard refresh should show nothing
+   new, and the publishable key alone still gets `401` on all eight tables (Claude can probe it).
+
+**Rollback:** `sql/b6-1-rollback.sql` (one transaction; expect "B6.1 rolled back"). Objects made while
+B6.1 was on keep the locked privileges they were born with.
+
+**The Worker change:** §7 "B6".
+
+**Still to do in B6:** `sql/b6-final-verify.sql` (one read-only check of the whole end state) and
+`docs/security-summary.md` (one page: who can do what, how to add an auditor, rollback per step,
+backup and restore); delete `B4-LIVE-CHECK.pdf` (backlog); two-factor sign-in on the Supabase,
+Cloudflare, GitHub and Anthropic accounts; whether the old GitHub token was revoked (CLAUDE.md,
+Security item 3); and the two live checks still pending from B5 (B5.4's L4, B5.5's first new period).
+
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of
 `31812e3` succeeded. On 9 Dec both pages served the r104 stamps. Jeremy ran the checks on 9 Dec 2026:
@@ -1651,7 +1787,7 @@ baseline and ran r101's real request shapes against them.
      0 products, 0 invoices. It was deleted the same day; re-measured afterwards, nothing was left
      behind.
 
-## 7. The Worker's login check (B2 reports it, B4 enforces it)
+## 7. The Worker's login check (B2 reports it, B4 enforces it; B6 limits the AI route)
 
 Recorded 24 Nov 2026 with B2. Its rules come from the B2 brief. The code is the B2 section of
 `worker/auditpro-proxi.js`. B4 must enforce **these same rules**, not a re-derivation of them. It
@@ -1925,3 +2061,75 @@ B4 (`c308c10`) is live, with `AUTH_MODE` = `enforce`. Recorded 14 Dec 2026.
 - **The upload check left one test file:** `Invoices/c_1775024388916/B4-LIVE-CHECK.pdf`. It was
   uploaded from the console, so no invoice links to it. Deleting it is on the backlog (CLAUDE.md).
 - **Roll back:** set `AUTH_MODE` back to `report` and Deploy. The Worker is then B2 exactly.
+
+### B6 — what the AI route accepts (written 19 Dec 2026; NOT deployed)
+
+The B6 survey found that any signed-in owner or auditor could use the Worker as a general Anthropic
+proxy on the venue's credit: any model at any price, server tools billed per use (web search),
+system prompts and long multi-turn histories, any size. B6 limits the AI route to what the app sends.
+**Enforce mode only**, and only after the login and staff checks, so a caller who is not signed in,
+or not staff, still gets B4's refusal first. Report mode is unchanged, so `AUTH_MODE=report` still
+rolls back to B2 exactly. The upload route and the preflight are unchanged.
+
+**What the app sends** (all four call sites, derived from the code of desktop r106:
+`generateAIQuestions`, `genReportAIComments`, `processDumpFile`, `processInvoiceWithAI`): exactly
+`{ model: 'claude-sonnet-4-6', max_tokens: 1000 | 1600 | 2000, messages: [ONE user message] }`, whose
+content is the prompt as a string, or `[the invoice file (image or PDF, base64), the prompt as a text
+block]`. The longest prompt (the report commentary) lists at most 7 categories, 5 loss leaders and
+12 + 12 product names: a few thousand characters.
+
+**The rules, in order** (each refusal answers before Anthropic is called, in the r100 error shape):
+| check | refusal |
+|---|---|
+| the body is over 15 MiB (`Content-Length`, then the bytes read; a 10 MB PDF, the upload cap, is 13.3 MiB as base64) | `413 too_large` |
+| the body is not JSON | `400 bad_json` |
+| B4's `max_tokens` check, unchanged | `400 bad_max_tokens` / `max_tokens_over_cap` |
+| `model` is not in the allowed list (built in: `claude-sonnet-4-6`) | `400 model_not_allowed` |
+| any field but `model`, `max_tokens`, `messages` (`tools`, `system`, `stream`, `thinking`, …) | `400 field_not_allowed` |
+| not exactly one `user` message whose content is a string, or 1–2 blocks: `text` blocks and at most one `image`/`document` with a `base64` source, and no other keys | `400 bad_messages` |
+| all text together over 100,000 characters | `400 text_over_cap` |
+
+- **`ALLOWED_MODELS`** (optional, a plain variable): comma-separated model ids that REPLACE the built-in
+  list, so when index.html moves to a new model the Worker can follow without new code. A typo
+  refuses every AI call (`400 model_not_allowed`, naming the model): fail closed, and visible.
+- **No rate limit.** The Anthropic console's monthly spend limit (set by Jeremy, 18 Dec 2026) is the
+  backstop.
+- A refused AI call reaches the app as a non-2xx answer, which every call site already reports as
+  "API error <status>".
+
+**Tests** (node, both Worker versions side by side, only the network replaced): 109/109 checks passed,
+and 12 of 12 deliberately broken copies were caught, each by the check that matches it (two needed
+sharper tests first: two files with no text, and a plain-text `document` source that would dodge the
+text cap):
+- the four app requests, built by index.html's own request code (found by the AST), plus a 10 MiB PDF
+  and a photo: allowed, and Anthropic receives byte-for-byte what B4 sends, with the same reply;
+- 26 refusals as in the table, nothing sent upstream, each logged with its error;
+- a 15 MiB+ body declared, and streamed with no length (cut off while reading); the B4 refusals still
+  come first (no login `401`; not staff `403`, the body never read);
+- report mode identical to B4 (Opus, tools and a 10 MiB PDF all forwarded, as before); the upload route
+  and the preflight identical;
+- in the source, only `anthropicProxy` changed, and exactly the B6 pieces were added;
+- the two console lines below, exactly as written here, are refused as described.
+
+**To deploy (Jeremy, when decided):**
+1. Cloudflare → Workers & Pages → `auditpro-proxi` → Edit code → replace everything with
+   `worker/auditpro-proxi.js` as committed → Deploy. Change no variable: `ALLOWED_MODELS` is not
+   needed.
+2. Check the deployed code is byte-identical to the commit (the Cloudflare content API, as for B4).
+3. **W1 (desktop, signed in):** Reports → the AI commentary fills in. That is an allowed request,
+   through the new checks.
+4. **W2 (desktop console):** a request naming another model. Expect `400 model_not_allowed`; nothing
+   reaches Anthropic, so it costs nothing.
+<!-- W2 -->
+```js
+(async () => { const r = await workerFetch(WORKER_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'claude-opus-4-8', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] }) }); console.log(r.status, (await r.json()).error); })();
+```
+5. **W3 (desktop console):** a request asking for web search. Expect `400 field_not_allowed`.
+<!-- W3 -->
+```js
+(async () => { const r = await workerFetch(WORKER_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'claude-sonnet-4-6', max_tokens: 10, tools: [{ type: 'web_search_20250305', name: 'web_search' }], messages: [{ role: 'user', content: 'hi' }] }) }); console.log(r.status, (await r.json()).error); })();
+```
+6. **W4 (the next real invoice):** an invoice read by the AI works as before.
+
+**Roll back:** paste `c308c10`'s `worker/auditpro-proxi.js` (B4) and Deploy. Setting `AUTH_MODE` to
+`report` would also drop B4's login checks, so keep that for an emergency.

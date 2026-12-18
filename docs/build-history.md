@@ -2428,7 +2428,7 @@ text, which still says "SERVICE ROLE key". The Worker's lack of caller auth. Del
 _Written directly into this file at r102, 25 Nov 2026._
 
 **Auth build B3a** (`docs/auth-design.md` §4; B3 was split: B3a desktop r102, B3b phone r103). B0,
-B1 and B2 were live. Jeremy's Auth login existed with an owner profile; public sign-up was off;
+B1 and B2 were live. Jeremy's Auth login existed with an owner profile; public sign-up was believed off (it was ON until B6 turned it off, 18 Dec 2026);
 every table still had its allow-all policy. This build makes the desktop sign in and send the
 user's token on every request, so B4 (Worker enforce) and B5 (table policies) can later depend on
 it. It depends on neither. Desktop only; no SQL, no Worker, no mobile change.

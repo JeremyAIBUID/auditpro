@@ -1,6 +1,7 @@
-// auditpro-proxi — the Cloudflare Worker behind Jeremyaibuild (repo: auditpro). Build B4
-// (= r100 + the B2 login check + B4 ENFORCE mode; see the B2 and B4 sections at the end of this
-// file and docs/auth-design.md §7). With AUTH_MODE unset or "report" it behaves exactly as B2.
+// auditpro-proxi — the Cloudflare Worker behind Jeremyaibuild (repo: auditpro). Build B6
+// (= r100 + the B2 login check + B4 ENFORCE mode + B6's limits on the AI route; see the B2, B4 and
+// B6 sections at the end of this file and docs/auth-design.md §7). With AUTH_MODE unset or
+// "report" it behaves exactly as B2.
 //
 // The source of truth for this Worker is THIS FILE. It is deployed by pasting it into the
 // Cloudflare dashboard editor (Workers & Pages → auditpro-proxi → Edit code). It contains
@@ -31,6 +32,9 @@
 //                            SUPABASE_CONFIG.key in index.html). Read ONLY in enforce mode, as the
 //                            apikey on the two membership RPCs, whose Bearer is the CALLER's own
 //                            token. Report mode never reads it.
+//   env.ALLOWED_MODELS       B6, OPTIONAL, a plain variable: comma-separated Anthropic model ids the
+//                            AI route accepts in enforce mode. Unset = the built-in list
+//                            (claude-sonnet-4-6, what index.html sends). Report mode never reads it.
 //
 // ROUTES
 //   OPTIONS  any path                     CORS preflight — as pre-r100, but B2 also allows the
@@ -100,15 +104,23 @@ export default {
 // B4 — `gate` is set in enforce mode ONLY, and is checked before anything is sent: the caller must
 // be staff (ap_is_staff), and max_tokens must be within the cap. With no gate (report mode) this is
 // exactly B2. After the gate, an allowed caller gets exactly what report mode would give.
+// B6 — in enforce mode the body is also read within a byte cap, and the request must be what the
+// app sends: an allowed model, no field but model, max_tokens and messages, one user message, and
+// text within a cap (the B6 section). Report mode reads it exactly as B2 did.
 async function anthropicProxy(request, env, gate) {
   if (gate) {
     const refused = await requireStaff(env, gate);
     if (refused) return refused;
   }
-  const body = await request.json();
+  let body;
   if (gate) {
-    const refused = refuseMaxTokens(body, gate);
+    const read = await readAiBody(request, gate);
+    if (read.refused) return read.refused;
+    body = read.body;
+    const refused = refuseMaxTokens(body, gate) || refuseAiRequest(body, env, gate);
     if (refused) return refused;
+  } else {
+    body = await request.json();
   }
   const response = await fetch(ANTHROPIC_URL, {
     method: 'POST',
@@ -500,6 +512,8 @@ function invalid(reason) { return { result: 'invalid', reason }; }
 //   3. AI route only: max_tokens must be a whole number from 1 to MAX_TOKENS_CAP. The app's
 //      largest is 2000 (the two invoice readers; the others send 1000 and 1600). Missing or not a
 //      whole number → 400 bad_max_tokens; over the cap → 400 max_tokens_over_cap.
+//      B6: before this the body is read within a byte cap (413 too_large; 400 bad_json), and
+//      after it the request must be the shape the app sends (the B6 section).
 //
 // After the gate, the request is served by the SAME code report mode uses, so an allowed caller
 // gets byte-for-byte what report mode would give, and every /invoice-pdf check runs unchanged.
@@ -683,6 +697,114 @@ function refuseMaxTokens(body, gate) {
   if (n > MAX_TOKENS_CAP) {
     return refuse(gate.log, 400, 'max_tokens_over_cap',
       'max_tokens is ' + n + '; this Worker allows at most ' + MAX_TOKENS_CAP + '.');
+  }
+  return null;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// B6 — WHAT THE AI ROUTE ACCEPTS (docs/auth-design.md §7 "B6"). Enforce mode only, after the login
+// and staff checks, so a caller who is not signed in, or not staff, still gets the B4 refusal first.
+//
+// The four AI call sites in index.html (generateAIQuestions, genReportAIComments, processDumpFile,
+// processInvoiceWithAI) all send exactly { model: 'claude-sonnet-4-6', max_tokens, messages: [ONE
+// user message] }, whose content is the prompt as a string, or [the invoice file (an image or
+// PDF, base64), the prompt as a text block]. Anything else is refused before Anthropic is called:
+//   body over MAX_AI_BODY_BYTES (Content-Length, then the bytes read)  → 413 too_large
+//   not JSON                                                           → 400 bad_json
+//   (then B4's max_tokens check, unchanged)
+//   model not in the allowed list                                      → 400 model_not_allowed
+//   a field other than model, max_tokens, messages (tools, system, …)  → 400 field_not_allowed
+//   not exactly one user message of that shape                         → 400 bad_messages
+//   text over MAX_AI_TEXT_CHARS, all text parts together               → 400 text_over_cap
+// Why: an owner's or auditor's login could otherwise use this Worker as a general Anthropic proxy
+// on the venue's credit: any model at any price, server tools billed per use (web search), long
+// multi-turn histories. The Anthropic console's monthly spend limit (set by Jeremy, 18 Dec 2026)
+// stays the backstop; there is no rate limit here.
+//
+// env.ALLOWED_MODELS  OPTIONAL, a plain variable: comma-separated model ids. When set it REPLACES
+//                     the built-in list, so a model change in index.html can be matched without
+//                     pasting new code here. A typo refuses every AI call (400 model_not_allowed,
+//                     naming the model): fail closed, and visible.
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+
+const DEFAULT_ALLOWED_MODELS = ['claude-sonnet-4-6'];   // what all four call sites send (index.html)
+// The largest file the app can store is 10 MB (MAX_PDF_BYTES); as base64 that is 13.3 MiB, plus the
+// prompt. Anthropic's own request limit is 32 MB.
+const MAX_AI_BODY_BYTES      = 15 * 1024 * 1024;
+// Every text part together. The app's prompts are a few thousand characters: the longest, the
+// report commentary, lists at most 7 categories, 5 loss leaders and 12 + 12 product names.
+const MAX_AI_TEXT_CHARS      = 100000;
+const AI_FIELDS              = ['max_tokens', 'messages', 'model'];
+
+function allowedModels(env) {
+  const set = String(env.ALLOWED_MODELS || '').split(',').map(s => s.trim()).filter(Boolean);
+  return set.length ? set : DEFAULT_ALLOWED_MODELS;
+}
+
+// → { body } or { refused }. The declared length is a claim; the byte count is enforced while
+// reading, as on the upload route.
+async function readAiBody(request, gate) {
+  const tooLarge = () => refuse(gate.log, 413, 'too_large',
+    'The request is over the ' + mb(MAX_AI_BODY_BYTES) + ' MB limit for the AI route.');
+  const declared = request.headers.get('Content-Length');
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_AI_BODY_BYTES)) {
+    return { refused: tooLarge() };
+  }
+  const bytes = await readCapped(request.body, MAX_AI_BODY_BYTES);
+  if (bytes === null) return { refused: tooLarge() };
+  try {
+    return { body: JSON.parse(new TextDecoder().decode(bytes)) };
+  } catch (e) {
+    return { refused: refuse(gate.log, 400, 'bad_json', 'The request body is not JSON.') };
+  }
+}
+
+// AI route: is this the request the app sends? → null (yes) or a refusal. body is a plain object
+// here: refuseMaxTokens has already refused anything else.
+function refuseAiRequest(body, env, gate) {
+  const models = allowedModels(env);
+  if (typeof body.model !== 'string' || !models.includes(body.model)) {
+    return refuse(gate.log, 400, 'model_not_allowed',
+      'The model ' + JSON.stringify(String(body.model).slice(0, 80)) + ' is not allowed here. Allowed: ' + models.join(', ') + '.');
+  }
+  const extra = Object.keys(body).filter(k => !AI_FIELDS.includes(k));
+  if (extra.length) {
+    return refuse(gate.log, 400, 'field_not_allowed',
+      'This Worker accepts only model, max_tokens and messages. Not accepted: ' +
+      extra.slice(0, 5).map(k => JSON.stringify(k.slice(0, 40))).join(', ') + '.');
+  }
+  const badMessages = () => refuse(gate.log, 400, 'bad_messages',
+    'messages must be exactly one user message: the prompt as text, or one image or PDF (base64) with the prompt.');
+  const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const only  = (o, keys) => Object.keys(o).length === keys.length && keys.every(k => k in o);
+  const m = body.messages;
+  if (!Array.isArray(m) || m.length !== 1 || !isObj(m[0]) || !only(m[0], ['role', 'content']) || m[0].role !== 'user') {
+    return badMessages();
+  }
+  const content = m[0].content;
+  let text = 0;
+  if (typeof content === 'string') {
+    text = content.length;
+  } else if (Array.isArray(content) && content.length >= 1 && content.length <= 2) {
+    let files = 0;
+    for (const b of content) {
+      if (isObj(b) && b.type === 'text' && only(b, ['type', 'text']) && typeof b.text === 'string') {
+        text += b.text.length;
+      } else if (isObj(b) && (b.type === 'image' || b.type === 'document') && only(b, ['type', 'source']) &&
+                 isObj(b.source) && only(b.source, ['type', 'media_type', 'data']) && b.source.type === 'base64' &&
+                 typeof b.source.media_type === 'string' && typeof b.source.data === 'string') {
+        files++;
+      } else {
+        return badMessages();
+      }
+    }
+    if (files > 1) return badMessages();
+  } else {
+    return badMessages();
+  }
+  if (text > MAX_AI_TEXT_CHARS) {
+    return refuse(gate.log, 400, 'text_over_cap',
+      'The prompt is ' + text + ' characters; this Worker allows at most ' + MAX_AI_TEXT_CHARS + '.');
   }
   return null;
 }
