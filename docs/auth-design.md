@@ -140,9 +140,9 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): **Done: applied live and verified 16 Dec 2026** (`bd3caff`). Its first new period through the lock waits for the next real roll over ("B5.5 — lock `ap_audit_sessions`", below). **B5.6** (`ap_clients`, per venue, owner adds and deletes, clients read nothing, a slug is fixed): **Done: applied live and verified 18 Dec 2026** (`38e99b7`; "B5.6 — lock `ap_clients`", below). **B5 is complete: all six tables are locked.** |
-| **B6** | Close-out. **In progress:** Step 1 (the read-only survey) done 18 Dec 2026, with public sign-ups turned off, the old `audit-proxy` Worker deleted and an Anthropic spend limit set; **B6.1** (new tables, counters and functions start locked) **applied live and verified 19 Dec 2026** (`e00b0a7`); the Worker's AI-route limits written 19 Dec 2026, NOT deployed (see "B6" below, and §7 "B6"). |
+| **B6** | Close-out. **In progress:** Step 1 (the read-only survey) done 18 Dec 2026, with public sign-ups turned off, the old `audit-proxy` Worker deleted and an Anthropic spend limit set; **B6.1** (new tables, counters and functions start locked) **applied live and verified 19 Dec 2026** (`e00b0a7`); the Worker's AI-route limits **deployed live and verified 19 Dec 2026** (`e00b0a7`; see "B6" below, and §7 "B6"). |
 
-**Status as of 19 Dec 2026: B0, B1, B2, B3a, B3b, B4 and B5 (B5.1–B5.6) are done. B6 (close-out) is in progress: Step 1 done 18 Dec 2026, B6.1 applied live and verified 19 Dec 2026, and the Worker change written the same day, not deployed ("B6", below). B3a (r102, desktop sign-in) went live on
+**Status as of 19 Dec 2026: B0, B1, B2, B3a, B3b, B4 and B5 (B5.1–B5.6) are done. B6 (close-out) is in progress: Step 1 done 18 Dec 2026, B6.1 applied live and verified 19 Dec 2026, and the Worker change deployed live and verified the same day ("B6", below). B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -1423,7 +1423,7 @@ the lock stay.
   earlier steps: B5.4's L4 (the next real Accept & sync) and B5.5's first new period (the next real
   roll over).
 
-### B6 — close-out (Step 1 done 18 Dec 2026; B6.1 applied live and verified 19 Dec 2026; the Worker change written 19 Dec 2026, NOT deployed)
+### B6 — close-out (Step 1 done 18 Dec 2026; B6.1 and the Worker change live and verified 19 Dec 2026)
 
 **Step 1, the read-only survey (17–18 Dec 2026).** Claude Code probed what the publishable key alone
 can reach (17 Dec 2026, about 16:25 UTC), and the claude.ai chat read the dashboards and ran a
@@ -1572,11 +1572,12 @@ table, so the same dialog may appear: choose **Run without RLS**.
 
 **The Worker change:** §7 "B6".
 
-**Still to do in B6:** deploy the Worker change (§7 "B6"); `sql/b6-final-verify.sql` (one read-only check of the whole end state) and
+**Still to do in B6:** `sql/b6-final-verify.sql` (one read-only check of the whole end state) and
 `docs/security-summary.md` (one page: who can do what, how to add an auditor, rollback per step,
 backup and restore); delete `B4-LIVE-CHECK.pdf` (backlog); two-factor sign-in on the Supabase,
 Cloudflare, GitHub and Anthropic accounts; whether the old GitHub token was revoked (CLAUDE.md,
-Security item 3); and the two live checks still pending from B5 (B5.4's L4, B5.5's first new period).
+Security item 3); the two live checks still pending from B5 (B5.4's L4, B5.5's first new period);
+and the Worker's W4, the next real invoice read by the AI (§7 "B6").
 
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of
@@ -2081,7 +2082,7 @@ B4 (`c308c10`) is live, with `AUTH_MODE` = `enforce`. Recorded 14 Dec 2026.
   uploaded from the console, so no invoice links to it. Deleting it is on the backlog (CLAUDE.md).
 - **Roll back:** set `AUTH_MODE` back to `report` and Deploy. The Worker is then B2 exactly.
 
-### B6 — what the AI route accepts (written 19 Dec 2026; NOT deployed)
+### B6 — what the AI route accepts (written, deployed live and verified 19 Dec 2026)
 
 The B6 survey found that any signed-in owner or auditor could use the Worker as a general Anthropic
 proxy on the venue's credit: any model at any price, server tools billed per use (web search),
@@ -2130,10 +2131,12 @@ text cap):
 - in the source, only `anthropicProxy` changed, and exactly the B6 pieces were added;
 - the two console lines below, exactly as written here, are refused as described.
 
-**To deploy (Jeremy, when decided):**
+**To deploy:**
 1. Cloudflare → Workers & Pages → `auditpro-proxi` → Edit code → replace everything with
    `worker/auditpro-proxi.js` as committed → Deploy. Change no variable: `ALLOWED_MODELS` is not
-   needed.
+   needed. Or, as on 19 Dec 2026, through the Cloudflare API: `PUT
+   …/workers/scripts/auditpro-proxi/content`, multipart, the file as module `worker.js`
+   (`main_module`); the bindings stayed identical.
 2. Check the deployed code is byte-identical to the commit (the Cloudflare content API, as for B4).
 3. **W1 (desktop, signed in):** Reports → the AI commentary fills in. That is an allowed request,
    through the new checks.
@@ -2150,5 +2153,27 @@ text cap):
 ```
 6. **W4 (the next real invoice):** an invoice read by the AI works as before.
 
-**Roll back:** paste `c308c10`'s `worker/auditpro-proxi.js` (B4) and Deploy. Setting `AUTH_MODE` to
-`report` would also drop B4's login checks, so keep that for an emergency.
+**Roll back:** put `c308c10`'s `worker/auditpro-proxi.js` (B4) back, by the dashboard paste or the
+same API route (`PUT …/content`, `main_module` `worker.js`), then check the deployed content's
+sha256 is `155f4abe…`. Setting `AUTH_MODE` to `report` would also drop B4's login checks, so keep
+that for an emergency.
+
+**Deployed live and verified, 19 Dec 2026** (about 09:19 NZDT; by Claude in the claude.ai chat):
+- **The route:** the Cloudflare API, `PUT …/workers/scripts/auditpro-proxi/content` (multipart, the
+  file as module `worker.js`, `main_module`), instead of the dashboard paste: the dashboard's code
+  editor sits in a cross-origin frame that the chat could not drive.
+- **Before:** the live code was `c308c10` (B4, sha256 `155f4abe…`), kept as the rollback.
+- **The code:** the deployed content, read back through `/content/v2`, has sha256
+  `f9c30deea8daf32d949a08bbcdb37e2da6a0e1394601e2e04afc6caaf5de4b9d`: `e00b0a7`'s file byte for byte.
+  Claude Code checked both hashes against the commits. Deployment version
+  `f44355df-f637-475d-9f04-82cc97dc5532`, at 100%.
+- **The variables** (names only), identical before and after: `ALLOWED_SLUGS`, `ANTHROPIC_KEY`,
+  `AUTH_MODE` = `enforce`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_URL`. There is
+  no `ALLOWED_MODELS`, so the built-in list (`claude-sonnet-4-6`) applies.
+- **W1:** a signed-in `workerFetch` from the desktop app, `claude-sonnet-4-6`, `max_tokens` 10 →
+  `200` "OK.": an allowed request passes the new checks. The full Reports AI commentary in the app is
+  confirmed at its first real use.
+- **W2:** `400 model_not_allowed`. **W3:** `400 field_not_allowed`. The Worker gives both answers
+  before it calls Anthropic, so neither cost anything.
+- **W4 is pending:** the next real invoice read by the AI.
+- **The Worker change is done.** Rollback: above.
