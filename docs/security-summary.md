@@ -3,7 +3,7 @@
 As of 20 Dec 2026. This is the short version, for the owner. The full design, every decision and every
 test are in `docs/auth-design.md`. To check the whole database setup in one go, run
 `sql/b6-final-verify.sql` in the Supabase SQL Editor: it changes nothing, and it should end with
-"all 41 checks ok".
+"all 41 checks ok" (as it did on its first run, 20 Dec 2026).
 
 ## Who can do what
 
@@ -56,6 +56,7 @@ Today the owner's is the only login.
 | New objects start locked (B6.1) | 19 Dec 2026 | verify 14 of 14 ok |
 | The Worker's AI limits (B6) | 19 Dec 2026 | deployed code identical to the commit; an allowed request works; a wrong model and a web-search request are refused |
 | Minimum password 12; B4's test PDF deleted | 19 Dec 2026 | done and re-read |
+| The whole database setup in one check (the final verify) | 20 Dec 2026 | 41 of 41 ok; the public key alone refused on all eight tables |
 
 ## Accepted risks (decided by Jeremy)
 
@@ -72,10 +73,11 @@ Today the owner's is the only login.
 
 ## Still to do
 
+Everything else in the security work (B0 to B6) is done.
+
 - On next real use: an invoice read by the AI (W4); the first real Reports AI commentary; the phone's
   next Accept & sync (B5.4); the next Close period & roll over (B5.5: the console shows no
   `WRITE DID NOT LAND`, and the new period appears in the table).
-- Run `sql/b6-final-verify.sql` for the first time.
 - Turn on two-factor sign-in for the Supabase, Cloudflare, GitHub and Anthropic accounts.
 - Check that the old GitHub access token was revoked (GitHub → Settings → Developer settings →
   Personal access tokens).

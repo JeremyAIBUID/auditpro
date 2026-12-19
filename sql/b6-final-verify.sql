@@ -1,7 +1,7 @@
 -- =====================================================================================
 -- B6 — FINAL VERIFY: the whole security end state (read-only)       sql/b6-final-verify.sql
 -- Run any time after B6.1 (live 19 Dec 2026). It replaces nothing: each step's own verify file
--- still checks that step in detail.
+-- still checks that step in detail. First run live 20 Dec 2026: all 41 checks ok.
 --
 -- HOW TO RUN: SQL Editor → New query → paste this WHOLE file → Run.
 -- It is ONE read-only SELECT. It changes nothing, so it is safe to run as often as you like.
@@ -19,8 +19,8 @@
 -- Every expected value is copied from the verify file (or survey) that last confirmed it live:
 --   b5-6-verify.sql (25/25, 18 Dec 2026), b6-1-verify.sql (14/14, 19 Dec 2026), b5-5-verify.sql
 --   (23/23, 16 Dec 2026), b1-verify.sql (30/30, 24 Nov 2026), and the B6 survey (18 Dec 2026).
---   Each check says which. A few were NOT read live by name or value before; they are marked
---   "NOT YET SEEN LIVE" below, and are the ones to look at first if they fail.
+--   Each check says which. Checks 42, 43, 44, 51 and 52 had not been read live by name or value
+--   before this file's first run (20 Dec 2026), which confirmed them.
 --
 -- What SQL cannot see, so this file does not check: Auth's settings (sign-ups off, email
 -- confirmation, minimum password length 12), the Worker (Cloudflare), which schemas the API
@@ -411,8 +411,8 @@ checks (n, area, check_name, expected, actual) as (
          'none',
          coalesce((select string_agg(id, ', ' order by id collate "C") from storage.buckets where public), 'none')
   union all
-  -- Expected: on, on. NOT YET SEEN LIVE: no survey read it. It is Supabase's own setting for these two
-  -- tables, and the policies below mean something only while it is on.
+  -- Expected: on, on. No survey read it; confirmed live 20 Dec 2026 (this file's first run). It is
+  -- Supabase's own setting for these two tables, and the policies below mean something only while it is on.
   select 42, 'D storage', 'RLS on storage.buckets and storage.objects',
          'buckets on, objects on',
          coalesce((select string_agg(relname || ' ' || case when relrowsecurity then 'on' else 'OFF' end, ', ' order by relname collate "C")
@@ -421,7 +421,8 @@ checks (n, area, check_name, expected, actual) as (
   union all
   -- Expected: the four policies recorded in sql/baseline-2026-11-24.json (b1-verify.sql check 21,
   -- 30/30 live 24 Nov 2026), all for service_role only. The B6 survey (18 Dec 2026) counted four,
-  -- all for service_role; it did not print their names again.
+  -- all for service_role; it did not print their names again. The names were confirmed live
+  -- 20 Dec 2026 (this file's first run).
   select 43, 'D storage', 'policies on storage.objects',
          'invoices_full_access blin7q_0 {service_role} SELECT: true / -; '
          || 'invoices_full_access blin7q_1 {service_role} INSERT: - / true; '
@@ -432,9 +433,9 @@ checks (n, area, check_name, expected, actual) as (
                      from pg_policies where schemaname = 'storage' and tablename = 'objects'), 'none')
   union all
   -- Expected: none (no browser login, and not the publishable key, may list, read, write or delete a
-  -- file or a bucket; only the Worker can, with the secret key). NOT YET SEEN LIVE beyond
-  -- storage.objects: the survey reported the four service_role policies there, but not the other
-  -- storage tables' policies (storage.buckets among them).
+  -- file or a bucket; only the Worker can, with the secret key). The survey reported the four
+  -- service_role policies on storage.objects, but not the other storage tables' policies
+  -- (storage.buckets among them); those were confirmed live 20 Dec 2026 (this file's first run).
   select 44, 'D storage', 'policies in schema storage that apply to anon, authenticated or public',
          'none',
          coalesce((select string_agg(tablename || '.' || policyname || ' ' || roles::text, ', ' order by tablename collate "C", policyname collate "C")
@@ -449,13 +450,15 @@ checks (n, area, check_name, expected, actual) as (
          coalesce((select string_agg(schemaname || '.' || tablename, ', ' order by schemaname collate "C", tablename collate "C")
                      from pg_publication_tables where pubname = 'supabase_realtime'), 'none')
   union all
-  -- Expected: the five the B6 survey found (18 Dec 2026). Versions are left out: Supabase upgrades them.
+  -- Expected: the five the B6 survey found (18 Dec 2026), confirmed live 20 Dec 2026 (this file's first
+  -- run). Versions are left out: Supabase upgrades them.
   -- A sixth here is not a hole by itself, but it is a change nobody recorded: tell Claude.
   select 51, 'E database', 'extensions installed',
          'pg_stat_statements, pgcrypto, plpgsql, supabase_vault, uuid-ossp',
          coalesce((select string_agg(extname::text, ', ' order by extname::text collate "C") from pg_extension), 'none')
   union all
-  -- Expected: none (the B6 survey's check 12, with the same list of Supabase's own roles). If Supabase
+  -- Expected: none (the B6 survey's check 12, with the same list of Supabase's own roles; confirmed
+  -- live 20 Dec 2026, this file's first run). If Supabase
   -- adds a platform role later, it shows here: tell Claude, and the list is updated after a look.
   select 52, 'E database', 'roles that can log in, beyond Supabase''s own',
          'none',

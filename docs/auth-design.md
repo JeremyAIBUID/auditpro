@@ -140,9 +140,9 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): **Done: applied live and verified 16 Dec 2026** (`bd3caff`). Its first new period through the lock waits for the next real roll over ("B5.5 — lock `ap_audit_sessions`", below). **B5.6** (`ap_clients`, per venue, owner adds and deletes, clients read nothing, a slug is fixed): **Done: applied live and verified 18 Dec 2026** (`38e99b7`; "B5.6 — lock `ap_clients`", below). **B5 is complete: all six tables are locked.** |
-| **B6** | Close-out. **In progress:** Step 1 (the read-only survey) done 18 Dec 2026, with public sign-ups turned off, the old `audit-proxy` Worker deleted and an Anthropic spend limit set; **B6.1** (new tables, counters and functions start locked) **applied live and verified 19 Dec 2026** (`e00b0a7`); the Worker's AI-route limits **deployed live and verified 19 Dec 2026** (`e00b0a7`); the final verify (`sql/b6-final-verify.sql`) and `docs/security-summary.md` written 20 Dec 2026, the final verify NOT run yet (see "B6" below, and §7 "B6"). |
+| **B6** | Close-out. **Done 20 Dec 2026**, apart from four live checks that wait on real use and the owner's own account jobs ("B6" below): Step 1 (the read-only survey) done 18 Dec 2026, with public sign-ups turned off, the old `audit-proxy` Worker deleted and an Anthropic spend limit set; **B6.1** (new tables, counters and functions start locked) **applied live and verified 19 Dec 2026** (`e00b0a7`); the Worker's AI-route limits **deployed live and verified 19 Dec 2026** (`e00b0a7`); the final verify (`sql/b6-final-verify.sql`) and `docs/security-summary.md` written 20 Dec 2026, and the final verify **run live the same day: all 41 checks ok** (`4f8be47`; see "B6" below, and §7 "B6"). |
 
-**Status as of 19 Dec 2026: B0, B1, B2, B3a, B3b, B4 and B5 (B5.1–B5.6) are done. B6 (close-out) is in progress: Step 1 done 18 Dec 2026, B6.1 applied live and verified 19 Dec 2026, and the Worker change deployed live and verified the same day; the final verify (`sql/b6-final-verify.sql`) and the owner's summary (`docs/security-summary.md`) written 20 Dec 2026, the final verify not run yet ("B6", below). B3a (r102, desktop sign-in) went live on
+**Status as of 20 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5 (B5.1–B5.6) and B6 are done. B6 (close-out): Step 1 done 18 Dec 2026, B6.1 applied live and verified 19 Dec 2026, the Worker change deployed live and verified the same day, and the final verify (`sql/b6-final-verify.sql`) run live 20 Dec 2026, all 41 checks ok; the owner's summary is `docs/security-summary.md`. Still open: four live checks that wait on real use, and the owner's own account jobs ("B6", below). B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -1423,7 +1423,7 @@ the lock stay.
   earlier steps: B5.4's L4 (the next real Accept & sync) and B5.5's first new period (the next real
   roll over).
 
-### B6 — close-out (Step 1 done 18 Dec 2026; B6.1 and the Worker change live and verified 19 Dec 2026)
+### B6 — close-out (Step 1 done 18 Dec 2026; B6.1 and the Worker change live and verified 19 Dec 2026; the final verify run live 20 Dec 2026, all 41 checks ok)
 
 **Step 1, the read-only survey (17–18 Dec 2026).** Claude Code probed what the publishable key alone
 can reach (17 Dec 2026, about 16:25 UTC), and the claude.ai chat read the dashboards and ran a
@@ -1578,7 +1578,7 @@ table, so the same dialog may appear: choose **Run without RLS**.
 
 **The Worker change:** §7 "B6".
 
-#### The final verify and the security summary (written 20 Dec 2026; the final verify NOT run)
+#### The final verify and the security summary (written 20 Dec 2026; the final verify run live the same day, all 41 checks ok)
 
 - **`sql/b6-final-verify.sql`:** one read-only SELECT, 41 checks and a SUMMARY row, over the whole end
   state. It replaces no step's own verify file.
@@ -1591,15 +1591,16 @@ table, so the same dialog may appear: choose **Run without RLS**.
     policies on `storage.objects`, and no Storage policy for `anon`, `authenticated` or `public`;
   - the Realtime publication empty, the extensions, and no extra login role.
 - **Every expected value is copied** from the verify file or survey that last confirmed it live; each
-  check names its source. **Not yet seen live:**
+  check names its source. **Five had not been read live by name or value before the first run, which
+  confirmed them all (20 Dec 2026):**
   - check 42, RLS on `storage.buckets` and `storage.objects`: Supabase's own setting, never read by a
     survey;
-  - check 44 beyond `storage.objects`: no survey reported the policies of `storage.buckets` or the
-    other Storage tables.
-  - Check 43 uses the policy names recorded on 24 Nov 2026 (`sql/baseline-2026-11-24.json`); the B6
-    survey counted four `service_role` policies but did not print their names again.
-  - Checks 51 and 52 compare with the survey's lists. A platform change by Supabase (a new extension or
-    login role) would show there: it needs a look, not a rollback.
+  - check 44 beyond `storage.objects`: no survey had reported the policies of `storage.buckets` or the
+    other Storage tables;
+  - check 43, the policy names recorded on 24 Nov 2026 (`sql/baseline-2026-11-24.json`): the B6
+    survey had counted four `service_role` policies but did not print their names again;
+  - checks 51 and 52, compared with the survey's lists. A platform change by Supabase (a new extension
+    or login role) would show there: it needs a look, not a rollback.
 - **What it cannot see:** Auth's settings, the Worker, which schemas the API exposes, two-factor
   sign-in. `docs/security-summary.md` covers those.
 - **Tests** (local Postgres 17; the live state built from the real B1, r105, B5.1–B5.6 and B6.1 files,
@@ -1614,14 +1615,32 @@ table, so the same dialog may appear: choose **Run without RLS**.
     the file under test.
 - **To run it:** SQL Editor → New query → paste the whole file → Run. Expect "all 41 checks ok". Any
   false: send the whole result to Claude, and roll nothing back.
+- **Run live, 20 Dec 2026** (about 11:00 NZDT; run by Claude in the claude.ai chat):
+  - The file was byte-identical to `4f8be47` (sha256 `4853f6de…0a63`, 35,603 bytes). It ran read-only
+    in the SQL Editor, wrapped to show only the SUMMARY row and any failing row
+    (`where n = 99 or not ok`). No dialog appeared.
+  - SUMMARY "all 41 checks ok", and no failing row.
+  - So the five values not read live before are confirmed: RLS is on for both Storage tables, the four
+    `storage.objects` policies carry the names recorded on 24 Nov, no Storage policy applies to `anon`,
+    `authenticated` or `public`, and the extensions and login roles are the survey's.
+  - The publishable key alone: `401` on all eight tables (re-probed by the chat). Claude Code probed
+    again at 19 Dec 22:42 UTC (20 Dec 11:42 NZDT): `401` / `42501` on all eight.
+  - After the run only the file's comments changed: the "not yet seen live" markers now say "confirmed
+    live 20 Dec 2026". Every line of the query is byte-identical to the run's, and the harness still
+    passes 72/72.
 - **`docs/security-summary.md`:** the owner's short version: who can do what, how it is protected,
   what was tested live and when, the accepted risks, what is still to do, the pre-invite gate and how
   an invite works, how to undo each piece, backup and restore.
 
-**Still to do in B6:** run `sql/b6-final-verify.sql` for the first time; two-factor sign-in on the Supabase,
-Cloudflare, GitHub and Anthropic accounts; whether the old GitHub token was revoked (CLAUDE.md,
-Security item 3); the two live checks still pending from B5 (B5.4's L4, B5.5's first new period);
-and the Worker's W4, the next real invoice read by the AI (§7 "B6").
+**B6 is done (20 Dec 2026), apart from these.** None of them is a change to the database or the Worker.
+- **Waiting on real use:**
+  - the Worker's W4: the next real invoice read by the AI (§7 "B6");
+  - the first real Reports AI commentary through the B6 Worker (§7 "B6");
+  - B5.4's L4: the phone's next real Accept & sync;
+  - B5.5's first new period: the next real Close period & roll over.
+- **The owner's own account jobs:**
+  - two-factor sign-in on the Supabase, Cloudflare, GitHub and Anthropic accounts;
+  - whether the old GitHub token was revoked (CLAUDE.md, Security item 3).
 
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of
