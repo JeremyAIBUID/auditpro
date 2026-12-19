@@ -41,7 +41,11 @@ Today the owner's is the only login.
    Anthropic account (18 Dec 2026).
 5. **Invoice PDFs** are in a private Storage bucket that only the Worker can reach.
 6. **Old doors are shut:** the old API keys are switched off (19 Nov 2026), the public Storage rules are
-   gone (19 Nov 2026), and an old second Worker was deleted (18 Dec 2026).
+   gone (19 Nov 2026), an old second Worker was deleted (18 Dec 2026), and no GitHub access token is
+   left (checked 20 Dec 2026).
+7. **The owner's own accounts** (GitHub, Supabase, Cloudflare, Anthropic) can change everything above.
+   GitHub and Supabase ask for a second sign-in step (two-factor, since 20 Dec 2026); Cloudflare and
+   Anthropic are still to do.
 
 ## What was tested live
 
@@ -57,6 +61,7 @@ Today the owner's is the only login.
 | The Worker's AI limits (B6) | 19 Dec 2026 | deployed code identical to the commit; an allowed request works; a wrong model and a web-search request are refused |
 | Minimum password 12; B4's test PDF deleted | 19 Dec 2026 | done and re-read |
 | The whole database setup in one check (the final verify) | 20 Dec 2026 | 41 of 41 ok; the public key alone refused on all eight tables |
+| Two-factor sign-in on GitHub and Supabase; GitHub access tokens | 20 Dec 2026 | on; none left (the old token is revoked) |
 
 ## Accepted risks (decided by Jeremy)
 
@@ -78,9 +83,8 @@ Everything else in the security work (B0 to B6) is done.
 - On next real use: an invoice read by the AI (W4); the first real Reports AI commentary; the phone's
   next Accept & sync (B5.4); the next Close period & roll over (B5.5: the console shows no
   `WRITE DID NOT LAND`, and the new period appears in the table).
-- Turn on two-factor sign-in for the Supabase, Cloudflare, GitHub and Anthropic accounts.
-- Check that the old GitHub access token was revoked (GitHub → Settings → Developer settings →
-  Personal access tokens).
+- Turn on two-factor sign-in for the Cloudflare and Anthropic accounts (GitHub and Supabase have it
+  since 20 Dec 2026).
 
 ## Before inviting an auditor or a client
 
