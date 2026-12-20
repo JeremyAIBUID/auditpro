@@ -238,9 +238,11 @@ Each exists because skipping it once shipped a defect or a false claim.
    the remote is SSH (`git@github.com:JeremyAIBUID/auditpro.git`), the r101 push authenticated over
    SSH, and no token-shaped string remains in `.git/config`, `~/.gitconfig` or any
    `insteadOf`/credential setting (`~/.git-credentials` does not exist; the only helper is Git for
-   Windows' default `manager`). Also seen 20 Dec: one SSH key, "Sculp laptop" (in use, keep), and the
-   authorized OAuth apps Cloudflare (used, keep), Git Credential Manager, GitHub Desktop, Supabase
-   (never used). Still never echo a remote URL unredacted into a transcript or an artifact.
+   Windows' default `manager`). Also seen 20 Dec: one SSH key, "Sculp laptop" (in use, keep), and
+   four authorized OAuth apps (github.com/settings/applications): Cloudflare, the only one used (within
+   the last 2 weeks; keep), and Git Credential Manager, GitHub Desktop and Supabase, all three never
+   used. No decision yet on removing them. Still never echo a remote URL unredacted into a transcript
+   or an artifact.
 4. ~~The Worker has no caller auth~~ — **closed 10 Dec 2026: B4 is live with `AUTH_MODE=enforce`**
    (`docs/auth-design.md` §7). Until then anyone with its URL (in the page source) could spend the
    Anthropic credits and write ≤10 MB PDFs into `Invoices/<slug>/`, including overwriting an

@@ -1644,8 +1644,9 @@ table, so the same dialog may appear: choose **Run without RLS**.
 - Two-factor sign-in turned on for GitHub and Supabase (by Jeremy).
 - The old GitHub token, checked by Claude in the claude.ai chat: no classic and no fine-grained personal
   access tokens exist on `JeremyAIBUID`, so it is revoked (CLAUDE.md, Security item 3). Also seen: one
-  SSH key, "Sculp laptop" (in use, keep); authorized OAuth apps Cloudflare (used, keep), Git Credential
-  Manager, GitHub Desktop, Supabase (never used).
+  SSH key, "Sculp laptop" (in use, keep), and four authorized OAuth apps: Cloudflare, the only one used
+  (within the last 2 weeks; keep), and Git Credential Manager, GitHub Desktop and Supabase, all three
+  never used. No decision yet on removing them.
 
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of
