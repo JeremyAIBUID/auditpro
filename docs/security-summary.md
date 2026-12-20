@@ -1,6 +1,6 @@
 # Jeremyaibuild: security summary
 
-As of 20 Dec 2026. This is the short version, for the owner. The full design, every decision and every
+As of 21 Dec 2026. This is the short version, for the owner. The full design, every decision and every
 test are in `docs/auth-design.md`. To check the whole database setup in one go, run
 `sql/b6-final-verify.sql` in the Supabase SQL Editor: it changes nothing, and it should end with
 "all 41 checks ok" (as it did on its first run, 20 Dec 2026).
@@ -41,8 +41,9 @@ Today the owner's is the only login.
    Anthropic account (18 Dec 2026).
 5. **Invoice PDFs** are in a private Storage bucket that only the Worker can reach.
 6. **Old doors are shut:** the old API keys are switched off (19 Nov 2026), the public Storage rules are
-   gone (19 Nov 2026), an old second Worker was deleted (18 Dec 2026), and no GitHub access token is
-   left (checked 20 Dec 2026).
+   gone (19 Nov 2026), an old second Worker was deleted (18 Dec 2026), no GitHub access token is left
+   (checked 20 Dec 2026), and of the apps connected to the GitHub account only Cloudflare is left (three
+   never-used ones were removed 21 Dec 2026).
 7. **The owner's own accounts** (GitHub, Supabase, Cloudflare, Anthropic) can change everything above.
    GitHub and Supabase ask for a second sign-in step (two-factor, since 20 Dec 2026); Cloudflare and
    Anthropic are still to do.
@@ -62,6 +63,7 @@ Today the owner's is the only login.
 | Minimum password 12; B4's test PDF deleted | 19 Dec 2026 | done and re-read |
 | The whole database setup in one check (the final verify) | 20 Dec 2026 | 41 of 41 ok; the public key alone refused on all eight tables |
 | Two-factor sign-in on GitHub and Supabase; GitHub access tokens | 20 Dec 2026 | on; none left (the old token is revoked) |
+| Apps connected to the GitHub account | 21 Dec 2026 | three never-used ones removed; only Cloudflare left |
 
 ## Accepted risks (decided by Jeremy)
 

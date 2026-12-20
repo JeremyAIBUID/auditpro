@@ -1646,7 +1646,15 @@ table, so the same dialog may appear: choose **Run without RLS**.
   access tokens exist on `JeremyAIBUID`, so it is revoked (CLAUDE.md, Security item 3). Also seen: one
   SSH key, "Sculp laptop" (in use, keep), and four authorized OAuth apps: Cloudflare, the only one used
   (within the last 2 weeks; keep), and Git Credential Manager, GitHub Desktop and Supabase, all three
-  never used. No decision yet on removing them.
+  never used. Those three were revoked the next day (below).
+
+**Account job done, 21 Dec 2026** (about 05:30 NZDT, by Claude in the claude.ai chat, with Jeremy's
+approval):
+- Revoked the three never-used authorized OAuth apps on `JeremyAIBUID`: Git Credential Manager, GitHub
+  Desktop and Supabase. Each was confirmed "…has been revoked from your account".
+- Only Cloudflare remains ("You have granted 1 application access").
+- Revoking Supabase removed only GitHub sign-in to Supabase; the Supabase account and project are
+  unaffected. The SSH key "Sculp laptop" is unchanged.
 
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of

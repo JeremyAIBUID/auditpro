@@ -241,8 +241,11 @@ Each exists because skipping it once shipped a defect or a false claim.
    Windows' default `manager`). Also seen 20 Dec: one SSH key, "Sculp laptop" (in use, keep), and
    four authorized OAuth apps (github.com/settings/applications): Cloudflare, the only one used (within
    the last 2 weeks; keep), and Git Credential Manager, GitHub Desktop and Supabase, all three never
-   used. No decision yet on removing them. Still never echo a remote URL unredacted into a transcript
-   or an artifact.
+   used. **Those three were revoked 21 Dec 2026** (about 05:30 NZDT, by the claude.ai chat with
+   Jeremy's approval; each confirmed "…has been revoked from your account"). Only Cloudflare remains
+   ("You have granted 1 application access"). Revoking Supabase removed only GitHub sign-in to
+   Supabase; the Supabase account and project are unaffected. The SSH key is unchanged. Still never
+   echo a remote URL unredacted into a transcript or an artifact.
 4. ~~The Worker has no caller auth~~ — **closed 10 Dec 2026: B4 is live with `AUTH_MODE=enforce`**
    (`docs/auth-design.md` §7). Until then anyone with its URL (in the page source) could spend the
    Anthropic credits and write ≤10 MB PDFs into `Invoices/<slug>/`, including overwriting an
