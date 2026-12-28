@@ -2628,6 +2628,43 @@ function getMasterProduct(name) {
   return masterProducts.find(p => masterSlug(p.n||p.name||'') === slug);
 }
 
+// ─── r107 (P1) — WHAT A PRODUCT MAY CARRY OUT OF ITS OWN VENUE ───────────────────
+// The rule (Jeremy, 28 Dec 2026): no venue's prices or suppliers reach another venue or the shared
+// master. Every auditor, at any venue, can read every master row, and saveProduct also copies
+// products into the owner's other venues. Both used to take the WHOLE product.
+//
+// This is an APPROVED list, never a banned one: a field added to products later stays inside its own
+// venue until it is put on this list on purpose. The database holds the same list (the trigger in
+// sql/p1-master-approved-fields.sql, which drops anything else): change both together.
+const MASTER_FIELDS = ['n','name','cat','subcat','barcode','barcodes','caseBarcode','unitVol','vol','fullMl',
+                       'serveVol','serves','tareG','fullG','density','soldAs','caseSize'];
+
+// A copy of `prod` with the approved fields only. The lists (barcodes, serves) are copied too, so the
+// copy shares nothing with the venue's own product: a shared costHistory is how a later price change
+// used to reach master.
+function approvedProductFields(prod) {
+  const out = {};
+  MASTER_FIELDS.forEach(f => {
+    if(!prod || prod[f] === undefined) return;
+    out[f] = (prod[f] && typeof prod[f] === 'object') ? JSON.parse(JSON.stringify(prod[f])) : prod[f];
+  });
+  return out;
+}
+
+// The same product as ANOTHER venue should first see it: the approved fields, plus the app's own
+// "nothing entered yet" values for the rest (the same ones a new product gets), because the products
+// table prints cost, sell and pc as they are. Nothing here comes from the source venue's prices.
+function productForOtherVenue(prod) {
+  return {
+    ...approvedProductFields(prod),
+    costPrice: 0, costPriceExGST: 0, sellPrice: 0, idealGP: 72,
+    supplier: '', supplierCode: '',
+    par: '', parunit: (prod && prod.soldAs) === 'Kegs' ? 'Kegs' : 'Bottles',
+    cost: '—', sell: '—', pc: '—', pcv: 'var-ok',
+    costHistory: [],
+  };
+}
+
 function addToMasterCatalogue(prod) {
   const existing = getMasterProduct(prod.n || prod.name);
   // toSave is the object actually written to the DB. For an existing row this is the
@@ -2635,7 +2672,10 @@ function addToMasterCatalogue(prod) {
   // upsert replaces the whole `data` JSONB; writing the raw partial would wipe fields.
   let toSave;
   if(existing) {
-    Object.assign(existing, { cat: prod.cat, subcat: prod.subcat, unitVol: prod.unitVol, serveVol: prod.serveVol, tareG: prod.tareG, density: prod.density });
+    // r107 — a blank sub-category never wipes a stored one (the r43 barcode rule), unless the category
+    // itself changed, when the old sub-category no longer fits. Every invoice import used to blank it.
+    const subcat = prod.subcat || (prod.cat === existing.cat ? existing.subcat : '') || '';
+    Object.assign(existing, { cat: prod.cat, subcat, unitVol: prod.unitVol, serveVol: prod.serveVol, tareG: prod.tareG, density: prod.density });
     // r43 — never wipe a real master barcode with a blank/missing one. The invoice
     // master-write loop passes barcode:'' for every line, which previously erased the
     // catalogue barcode on every import. r44 — UNION the two barcode lists so adding a
@@ -2645,9 +2685,9 @@ function addToMasterCatalogue(prod) {
       existing.barcodes = mergedBarcodes;
       existing.barcode  = existing.barcode || mergedBarcodes[0];
     }
-    toSave = existing;
+    toSave = approvedProductFields(existing);   // r107 — a row loaded with old extra fields sheds them
   } else {
-    toSave = { ...prod };
+    toSave = approvedProductFields(prod);       // r107 — was the whole product, prices and supplier included
     masterProducts.push(toSave);
   }
   if(!DB._ready) return;
@@ -2669,7 +2709,7 @@ function syncMasterToClient(c) {
     const exists = c.products.find(p => (p.n||p.name||'').toLowerCase() === (mp.n||mp.name||'').toLowerCase());
     if(!exists) {
       // Add from master with no client-specific pricing yet
-      c.products.push({ ...mp, costPrice: 0, sellPrice: 0, par: '', parunit: 'Bottles' });
+      c.products.push(productForOtherVenue(mp));   // r107 — approved fields only
     }
   });
 }
@@ -6405,7 +6445,8 @@ async function saveProduct() {
     addToMasterCatalogue(prod);
     // r44 — 'barcode'/'barcodes' are deliberately NOT in syncFields: a cross-venue edit
     // must never clobber another venue's barcodes. They are UNIONed explicitly below.
-    const syncFields = ['cat','subcat','unitVol','serveVol','tareG','fullG','density','soldAs','supplier'];
+    // r107 — 'supplier' is gone from this list: who one venue buys from stays in that venue.
+    const syncFields = ['cat','subcat','unitVol','serveVol','tareG','fullG','density','soldAs'];
     for(const otherClient of clients) {
       if(clientSlug(otherClient) === clientSlug(c)) continue;
       const otherIdx = (otherClient.products||[]).findIndex(p => (p.n||p.name||'') === (prod.n||prod.name||''));
@@ -6426,7 +6467,7 @@ async function saveProduct() {
       if(clientSlug(otherClient) === clientSlug(c)) continue;
       if(!(otherClient.products||[]).find(p => (p.n||p.name||'') === (prod.n||prod.name||''))) {
         if(!otherClient.products) otherClient.products = [];
-        otherClient.products.push({ ...prod });
+        otherClient.products.push(productForOtherVenue(prod));   // r107 — was { ...prod }: cost, supplier and all
         await dbSaveProducts(otherClient);
       }
     }
@@ -14249,7 +14290,11 @@ function applyInvoiceToProducts(id) {
     // which would otherwise overwrite a good master density on every re-import.
     const masterRow = getMasterProduct(cleanName);
     if(cleanName) addToMasterCatalogue({
-      n: cleanName, name: cleanName, cat: cleanCat, subcat: '', barcode: '',
+      n: cleanName, name: cleanName, cat: cleanCat, barcode: '',
+      // r107 — was '' for every line, which blanked the master's sub-category on every import. Read from
+      // the venue's own product (saved just above), not the review menu: the menu shows its first option
+      // when the stored sub-category is not one of its choices.
+      subcat: ((c.products||[]).find(p => (p.n||p.name||'') === cleanName) || {}).subcat || '',
       unitVol:  parseFloat(unitvolInput?.value)  || masterRow?.unitVol || parseVolFromName(cleanName),
       serveVol: parseFloat(servevolInput?.value) || masterRow?.serveVol || (cleanCat==='Spirits'?30:cleanCat==='Wine'?150:0),
       tareG:    parseFloat(taregInput?.value)    || masterRow?.tareG || 0,
@@ -19022,7 +19067,7 @@ function showSupabaseSetup() {
 // Build stamp — open DevTools console (F12) and check this matches the latest
 // deploy. If it shows an older value, you're on a cached version: hard-refresh
 // with Ctrl+Shift+R (Cmd+Shift+R on Mac) to load the new build.
-const APP_VERSION = '2026-06-10-r106';
+const APP_VERSION = '2026-06-10-r107';
 console.log('%c[AuditPro] build ' + APP_VERSION, 'color:#c8f064;font-weight:700;');
 DB.init();
 renderOverview();

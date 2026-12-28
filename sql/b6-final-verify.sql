@@ -2,16 +2,19 @@
 -- B6 — FINAL VERIFY: the whole security end state (read-only)       sql/b6-final-verify.sql
 -- Run any time after B6.1 (live 19 Dec 2026). It replaces nothing: each step's own verify file
 -- still checks that step in detail. First run live 20 Dec 2026: all 41 checks ok.
+-- Since 28 Dec 2026 it also checks P1 (the master list keeps approved fields only): checks 17, 18, 27
+-- and 28. Until sql/p1-master-approved-fields.sql has been run, those four fail (18 only if master
+-- holds such a field), by design.
 --
 -- HOW TO RUN: SQL Editor → New query → paste this WHOLE file → Run.
 -- It is ONE read-only SELECT. It changes nothing, so it is safe to run as often as you like.
 --
 -- WHAT YOU SHOULD SEE: one row per check, plus a last row "SUMMARY".
---   Every row has ok = true, and SUMMARY reads "all 41 checks ok".
+--   Every row has ok = true, and SUMMARY reads "all 45 checks ok".
 --   Any ok = false → copy the whole result to Claude. Do not roll back on your own.
 --
 -- Area A: the eight tables in public, each locked as its step left it (B1, B5.1–B5.6).
--- Area B: the functions: B1's helpers and Worker RPCs, who may run them, the two trigger functions.
+-- Area B: the functions: B1's helpers and Worker RPCs, who may run them, the three trigger functions.
 -- Area C: what a NEW table, counter or function starts with (B6.1).
 -- Area D: Storage: the Invoices bucket and who may reach its files.
 -- Area E: the rest of the database: Realtime, extensions, login roles.
@@ -20,7 +23,8 @@
 --   b5-6-verify.sql (25/25, 18 Dec 2026), b6-1-verify.sql (14/14, 19 Dec 2026), b5-5-verify.sql
 --   (23/23, 16 Dec 2026), b1-verify.sql (30/30, 24 Nov 2026), and the B6 survey (18 Dec 2026).
 --   Each check says which. Checks 42, 43, 44, 51 and 52 had not been read live by name or value
---   before this file's first run (20 Dec 2026), which confirmed them.
+--   before this file's first run (20 Dec 2026), which confirmed them. Checks 17, 18, 27 and 28 are
+--   p1-verify.sql's checks 1, 4, 2 and 3.
 --
 -- What SQL cannot see, so this file does not check: Auth's settings (sign-ups off, email
 -- confirmation, minimum password length 12), the Worker (Cloudflare), which schemas the API
@@ -299,6 +303,25 @@ checks (n, area, check_name, expected, actual) as (
          'at least 1',
          (select case when count(*) >= 1 then 'at least 1' else 'none: only an auditor could load a venue, and nobody add one' end
             from public.ap_profiles where is_owner)
+  union all
+  -- Expected: as p1-verify.sql check 1 (the approved-fields trigger, enabled, and no other)
+  select 17, 'A tables', 'ap_master_products approved-fields trigger (P1)',
+         'CREATE TRIGGER ap_master_products_approved_only BEFORE INSERT OR UPDATE ON ap_master_products FOR EACH ROW EXECUTE FUNCTION private.ap_master_products_approved_only() [O]',
+         coalesce((select string_agg(replace(pg_get_triggerdef(t.oid), 'public.', '') || ' [' || t.tgenabled::text || ']', '; '
+                                     order by t.tgname collate "C")
+                     from pg_trigger t where t.tgrelid = 'public.ap_master_products'::regclass and not t.tgisinternal), 'none')
+  union all
+  -- Expected: as p1-verify.sql check 4 (no venue's prices or suppliers in the shared master)
+  select 18, 'A tables', 'fields in ap_master_products that are not approved (P1)',
+         'none',
+         coalesce((select string_agg(x.key || ' ' || x.n, ', ' order by x.key collate "C")
+                     from (select e.key, count(*) as n
+                             from public.ap_master_products t
+                                  cross join lateral jsonb_each(case when jsonb_typeof(t.data) = 'object' then t.data
+                                                                     else '{"(not an object)": 1}'::jsonb end) e
+                            where e.key <> all (array['n', 'name', 'cat', 'subcat', 'barcode', 'barcodes', 'caseBarcode', 'unitVol', 'vol',
+                                    'fullMl', 'serveVol', 'serves', 'tareG', 'fullG', 'density', 'soldAs', 'caseSize'])
+                            group by e.key) x), 'none')
 
   -- ═══ B. The functions ═════════════════════════════════════════════════════════════════════
   union all
@@ -354,6 +377,26 @@ checks (n, area, check_name, expected, actual) as (
   select 26, 'B functions', 'private.ap_audit_sessions_keep_venue(), the keep-venue trigger''s function',
          'invoker, empty search_path, returns trigger, refuses a client_slug change, anon and authenticated may not call it',
          (select said from keepers where fn = 'private.ap_audit_sessions_keep_venue()')
+  union all
+  -- Expected: as p1-verify.sql check 2
+  select 27, 'B functions', 'private.ap_master_products_approved_only(), the approved-fields trigger''s function',
+         'invoker, empty search_path, returns trigger, anon and authenticated may not call it',
+         coalesce((select case when p.prosecdef then 'DEFINER' else 'invoker' end
+                          || ', ' || case when p.proconfig @> array['search_path=""'] then 'empty search_path'
+                                          else 'search_path ' || coalesce(array_to_string(p.proconfig, ' '), 'not pinned') end
+                          || ', returns ' || format_type(p.prorettype, null)
+                          || ', ' || case when has_function_privilege('anon', p.oid, 'EXECUTE')
+                                            or has_function_privilege('authenticated', p.oid, 'EXECUTE')
+                                          then 'anon or authenticated MAY call it' else 'anon and authenticated may not call it' end
+                     from pg_proc p where p.oid = to_regprocedure('private.ap_master_products_approved_only()')), 'missing')
+  union all
+  -- Expected: as p1-verify.sql check 3 (the same list as MASTER_FIELDS in index.html)
+  select 28, 'B functions', 'the fields the approved-fields trigger keeps',
+         'barcode,barcodes,caseBarcode,caseSize,cat,density,fullG,fullMl,n,name,serveVol,serves,soldAs,subcat,tareG,unitVol,vol',
+         coalesce((select (select string_agg(m[1], ',' order by m[1] collate "C")
+             from regexp_matches(substring(p.prosrc from 'any \(\s*array\[([^]]*)\]'), '''([^'']+)''', 'g') m)
+                      || case when md5(regexp_replace(p.prosrc, '\s+', '', 'g')) = '728a099cac28e56fc00c4770502b3586' then '' else ' (CODE CHANGED)' end
+                     from pg_proc p where p.oid = to_regprocedure('private.ap_master_products_approved_only()')), 'missing')
 
   -- ═══ C. New objects start locked (B6.1) ═══════════════════════════════════════════════════
   union all
