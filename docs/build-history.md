@@ -3088,3 +3088,35 @@ Desktop only. Not a B step: B5.2's live check L2 found it (`docs/auth-design.md`
   printed `saved: true`. A server read then found exactly one `ap_batches` row: id `1`, data `[]`,
   `updated_at` 2026-12-15 03:17:34 UTC. This is the first Save batch that has ever landed, and it is
   also the owner's write through B5.2's policy (`docs/auth-design.md` §4 "B5.2").
+
+---
+
+## NO VENUE'S PRICES LEAVE THAT VENUE (r107 / P1)
+
+Desktop only. Written 28 Dec 2026 with `sql/p1-master-approved-fields.sql`. The decision, the run order
+and the test results are in `docs/auth-design.md` §4 "P1".
+
+**Defects, each reproduced on r106's real code first:**
+- `addToMasterCatalogue` sent `{ ...prod }` for a product new to master: cost, history, sell, supplier.
+  A renamed product is new to master too, so it did the same.
+- That copy was shallow: `costHistory` was the same list as the venue's, so later prices followed.
+- `saveProduct` pushed `{ ...prod }` into every other venue, and had `supplier` in `syncFields`.
+- `applyInvoiceToProducts` ended with a loop that passed `subcat: ''` for every line, which blanked the
+  master's sub-category on every import (the venue's own copy was never affected).
+
+**Fix:** one approved list (`MASTER_FIELDS`), one picker (`approvedProductFields`, which copies lists),
+one shape for another venue (`productForOtherVenue`). An approved list, not a banned one: r88 and r97
+both added commercial fields to products, and a banned list would have missed each.
+
+**Traps:**
+- The other venue's copy needs `cost: '—'` and friends, because `renderProducts` prints them as they are:
+  approved fields alone would show "undefined".
+- The invoice loop reads the sub-category from the venue's product, not the review menu: a menu whose
+  options do not include the stored value shows its first option.
+- The trigger must drop fields silently. Refusing would break every save from a tab still on r106.
+- The trigger function's text must not contain the table's name: the final verify (check 15) flags
+  functions that mention a locked table.
+
+**Deliberately not in this build:** the visible message for a refused master save (its own pre-invite
+job); the invoice loop taking the category from the invoice's reading rather than the review screen;
+cleaning old supplier names or prices already copied between venues (there is one venue today).

@@ -1613,7 +1613,9 @@ table, so the same dialog may appear: choose **Run without RLS**.
   - It changes nothing, and it is one SELECT.
   - PGlite has only `plpgsql`, so the extension check read a stand-in table: the one change made to
     the file under test.
-- **To run it:** SQL Editor → New query → paste the whole file → Run. Expect "all 41 checks ok". Any
+- **P1 (28 Dec 2026) added checks 17, 18, 27 and 28**, so the file now has 45. Until P1's SQL is run live,
+  17, 27 and 28 fail, and 18 too if master holds any field P1 removes; that is expected.
+- **To run it:** SQL Editor → New query → paste the whole file → Run. Expect "all 45 checks ok". Any
   false: send the whole result to Claude, and roll nothing back.
 - **Run live, 20 Dec 2026** (about 11:00 NZDT; run by Claude in the claude.ai chat):
   - The file was byte-identical to `4f8be47` (sha256 `4853f6de…0a63`, 35,603 bytes). It ran read-only
@@ -1806,7 +1808,8 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
 
 **A separate gate comes before inviting anyone else:**
 
-- strip the commercial fields from the master catalogue;
+- strip the commercial fields from the master catalogue: **written 28 Dec 2026, NOT yet run live or
+  pushed** ("P1", just below). Tick it off once P1 is run, verified, and r107 is live;
 - show a visible message when a master save is refused, not just a console warning. Since B5.3,
   master writes are owner-only (§6 note 3, decided 15 Dec 2026), so an auditor's density or product
   edit stays in the venue's own products and never reaches master;
@@ -1814,6 +1817,69 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
 - ~~make the backup owner-only~~: **done in r102** (B3a). `runBackupExport` asks `authCheckOwner()`
   before it reads a single table, and refuses anyone but the owner (ticked off 16 Dec 2026);
 - decide how clients get published reports.
+
+### P1 — the master list keeps approved fields only (written 28 Dec 2026; NOT run live, NOT pushed)
+
+Pre-invite job 1. Every auditor, at any venue, can read every master row (B5.3), and the desktop used to
+save the WHOLE product there when it was new: cost, price history, sell price, supplier.
+
+**Decided by Jeremy, 28 Dec 2026:**
+- **The rule: no venue's prices or suppliers reach another venue or the shared master.**
+- Master keeps an APPROVED list, and drops everything else, any future field included: `n`, `name`,
+  `cat`, `subcat`, `barcode`, `barcodes`, `caseBarcode`, `unitVol`, `vol`, `fullMl`, `serveVol`,
+  `serves`, `tareG`, `fullG`, `density`, `soldAs`, `caseSize`.
+- An auditor seeing their OWN venue's costs is fine (B5.6 stays as it is).
+- `backup-pre-r18.json` leaves the repo (`git rm`). Cleaning the history, or making the repo private, is
+  decided separately.
+
+**What was wrong** (measured by running r106's real code): a new product, or a renamed one, went to
+master whole; the copy shared its `costHistory` list with the venue's product, so a later price could
+follow; `saveProduct` pushed a new product, prices included, into every other venue of the owner's, and
+copied `supplier` on every edit; and every invoice import blanked the master's `subcat`.
+
+**The app (r107, desktop only).** `MASTER_FIELDS` is the list. `approvedProductFields` picks those
+fields into a copy that shares nothing. `addToMasterCatalogue` sends only that. `productForOtherVenue`
+is what another venue gets: the approved fields plus blank prices. `supplier` left `syncFields`. A
+blank sub-category never wipes a stored one while the category is the same, and the invoice import
+passes the venue product's own.
+
+**The database (`sql/p1-master-approved-fields.sql`).** A BEFORE INSERT OR UPDATE trigger,
+`ap_master_products_approved_only`, keeps the same list and silently drops the rest, on every write
+(the Table Editor, the secret key and a restored backup included). Silent on purpose: an r106 tab still
+sends the whole product, and its save must land. The file then re-saves every row through the trigger,
+and proves before it commits that ids, slugs, dates and approved values did not change. The policies
+and grants are B5.3's, untouched.
+
+**To add a field to master later:** put it in `MASTER_FIELDS` (index.html), the trigger's function,
+`p1-verify.sql` and `b6-final-verify.sql` (checks 18 and 28) together.
+
+**Run order** (Jeremy, or the claude.ai chat):
+1. Desktop → Finalise audit → **Download backup**, and keep the file. The removed fields live only there.
+2. SQL Editor: `sql/p1-master-approved-fields.sql`. Expect "P1 master list keeps approved fields only".
+3. `sql/p1-verify.sql`: "all 9 checks ok". Then `sql/b6-final-verify.sql`: "all 45 checks ok".
+4. Push r107. Reload the desktop; the console shows `2026-06-10-r107`.
+5. Live checks: L1, the desktop loads 1 Up with its products, costs and suppliers as before. L2, open
+   any product and Save unchanged: no "Master catalogue save" warning in the console, and p1-verify is
+   still 9 of 9. L3, on the next real invoice import, the master sub-categories stay.
+
+SQL first is safe: r106 works through the trigger (tested). r107 first is safe too, but until the SQL
+runs the old rows keep their prices, and an r106 tab can still add some.
+
+**Tested** in a throwaway local Postgres 17 over the live end state (all the live SQL files, applied
+from the repo), with every app request built by the real r106 and r107 desktops and the real r105 phone:
+199/199 checks, 42 deliberately broken copies all caught. Covered: r107 and r106, with and
+without the trigger (r106 without it leaks, so the tests can fail); three venues; new, edited, renamed,
+scanned and invoiced products; the owner, auditor, client member, no-profile and public logins; the
+real old backup's rows; each guard; the rollback and a re-run. 602 of the desktop's top-level items are
+byte-identical to r106, `computeVariances` and `calculateReportData` among them. Every older verify file
+reports the same before and after P1.
+
+**Not confirmed:** what the 66 live rows hold (not read; the SQL's result row will say which fields
+went, and how many rows had a price or a supplier). Known and left alone: the invoice import's last loop
+takes the category from the invoice's reading, not from the review screen.
+
+**Rollback:** `sql/p1-rollback.sql` removes the trigger and its function. It does not bring the removed
+fields back; only the backup has them, and nothing in the app reads them.
 
 ## 5. Decisions made in B1 (kept)
 

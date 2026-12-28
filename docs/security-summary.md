@@ -3,7 +3,8 @@
 As of 28 Dec 2026. This is the short version, for the owner. The full design, every decision and every
 test are in `docs/auth-design.md`. To check the whole database setup in one go, run
 `sql/b6-final-verify.sql` in the Supabase SQL Editor: it changes nothing, and it should end with
-"all 41 checks ok" (as it did on its first run, 20 Dec 2026).
+"all 45 checks ok". (Its first run, 20 Dec 2026, was 41 of 41 ok. Four checks were added on 28 Dec 2026
+for the master list; they fail until `sql/p1-master-approved-fields.sql` has been run.)
 
 ## Who can do what
 
@@ -72,7 +73,11 @@ Today the owner's is the only login.
 ## Accepted risks (decided by Jeremy)
 
 - **The code is public on GitHub** (16 Dec 2026). GitHub Free hosts the apps only for a public repo.
-  The repo holds no keys and no venue data. Its history holds one old invoice link; the file is gone,
+  The repo's files hold no working keys, and since 28 Dec 2026 no venue data (once that day's commits are
+  pushed): an old backup, `backup-pre-r18.json`, was removed. **Its history still holds that backup**: real
+  costs for 8 products, 69 past prices, one invoice's lines, the venue's address and a manager's name (the
+  alarm, safe and WiFi fields were blank). Cleaning the history is still to be decided.
+  The history also holds one old invoice link; the file is gone,
   but the link would work again until 2036 if a file were stored at the same place, so **never upload
   invoice 94681023 for 1 Up again**. Plan: GitHub Pro first, then make the repo private.
 - **Leaked-password protection needs Supabase Pro** (19 Dec 2026). Instead, passwords need 12
@@ -86,6 +91,8 @@ Today the owner's is the only login.
 
 Everything else in the security work (B0 to B6) is done, the owner's account jobs included (28 Dec 2026).
 
+- The master list keeps no prices or suppliers (P1): written and tested 28 Dec 2026, **not yet run or
+  pushed**. The steps are in `docs/auth-design.md` §4 "P1".
 - On next real use: an invoice read by the AI (W4); the first real Reports AI commentary; the phone's
   next Accept & sync (B5.4); the next Close period & roll over (B5.5: the console shows no
   `WRITE DID NOT LAND`, and the new period appears in the table).
@@ -93,7 +100,7 @@ Everything else in the security work (B0 to B6) is done, the owner's account job
 ## Before inviting an auditor or a client
 
 Not yet. Four jobs come first (the "pre-invite gate" in `docs/auth-design.md` §4): take the commercial
-fields out of the master catalogue; show a message when a master save is refused; a check of the app
+fields out of the master catalogue (written, not yet live); show a message when a master save is refused; a check of the app
 for injected text; and decide how clients get their reports. After that, an invite is: the owner makes
 the login in Supabase (Authentication → Add user), then two rows give it a role: one in `ap_profiles`
 and one in `ap_memberships` (venue and role: `auditor` or `client`). Claude writes that SQL at the time.
@@ -105,6 +112,7 @@ changed.
 
 | Piece | How to undo it |
 |---|---|
+| The master list's approved fields (P1, once run) | `sql/p1-rollback.sql`. It does not bring removed fields back: they are in the backup taken before P1 |
 | The Worker's AI limits (B6) | put back `c308c10`'s `worker/auditpro-proxi.js` (dashboard paste or the API), then check its sha256 is `155f4abe…` |
 | The Worker's login check (B4) | set `AUTH_MODE` to `report` and Deploy. Emergency only: it switches the login check off |
 | New objects start locked (B6.1) | `sql/b6-1-rollback.sql`; answer Supabase's dialog with "Run without RLS" |
