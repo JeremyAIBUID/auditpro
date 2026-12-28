@@ -1811,16 +1811,18 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
 - ~~strip the commercial fields from the master catalogue~~: **done 28 Dec 2026** ("P1", just below: the
   SQL applied and verified, r107 pushed the same day);
 - ~~a visible message when a master save, or any save, is refused~~: **pushed and live 29 Dec 2026** ("P2",
-  below; its live checks are pending). Since B5.3,
+  below; live checks 1 and 2 passed, 3 and 4 pending). Since B5.3,
   master writes are owner-only (§6 note 3, decided 15 Dec 2026), so an auditor's density or product
   edit stays in the venue's own products and never reaches master;
 - the overwrite job: the phone's product push and two desktops can overwrite each other; set `updated_at`
   (added by Jeremy, 29 Dec 2026; the next job). **In the same job (Jeremy, 29 Dec 2026):** a desktop product
   save must not copy tare, full weight or anything else to the same-named product in other venues; each venue
   keeps its own tare unless the owner chooses otherwise. Today `saveProduct`'s edit branch copies category,
-  sub-category, unit and serve size, tare, full weight, density and sold-as, and merges the barcodes. To
-  settle before building: how the owner would choose otherwise, and whether a NEW product should still be
-  added to the other venues (r107 adds it, tare included, without prices or supplier);
+  sub-category, unit and serve size, tare, full weight, density and sold-as, and merges the barcodes.
+  **Decided by Jeremy, 29 Dec 2026:** an owner-only box on the product form, unticked by default, "Also use
+  this tare and full weight in my other venues", and nothing is copied unless it is ticked; and a NEW product
+  is no longer added to the other venues: each venue's list holds only what it stocks (master still supplies
+  name, size and density when a venue adds it);
 - an escaping/injection pass;
 - ~~make the backup owner-only~~: **done in r102** (B3a). `runBackupExport` asks `authCheckOwner()`
   before it reads a single table, and refuses anyone but the owner (ticked off 16 Dec 2026);
@@ -1828,7 +1830,7 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
 
 ### P2 — a save that did not land is always visible (live 29 Dec 2026)
 
-**Live:** pushed and live 29 Dec 2026 (08:27 NZDT, the three served files byte-identical to `4b23e91`). Live checks 1–4 below are pending.
+**Live:** pushed and live 29 Dec 2026 (08:27 NZDT, the three served files byte-identical to `4b23e91`). Live checks 1 and 2 below passed the same day; 3 and 4 are Jeremy's, pending.
 
 Pre-invite job 2. Desktop r108 and phone r106; **no SQL and no Worker change**. The rules for the code are in
 `CLAUDE.md` "Saving".
@@ -1864,7 +1866,9 @@ login exists live.
 | `index.html` | `2812d629623efc4429906c10fe7090692d05da32ce3ef28b7a04c71e57e5906c` |
 | `mobile.html` = `mobile2.html` | `2961b1f34ffcffd969e12d801bc44bb0edf43e4e2edd45bfb47231528df552ff` |
 
-**Live checks (pending):**
+**Live checks** (1 and 2 by Claude in the claude.ai chat, about 08:45 NZDT on 29 Dec 2026: r108 served, signed
+in, `saveAndReport` loaded, the variance comparison not mentioned; a note typed in Client info survived a hard
+reload, and clearing it did too. 3 and 4 are Jeremy's, pending):
 1. Desktop console shows `2026-06-10-r108`; 1 Up's variance is unchanged.
 2. Client info: edit a note, Save, reload: it is still there.
 3. Turn the network off, save a product: "Not saved yet…" stays on screen. Network on, Retry: "✓", and it is
