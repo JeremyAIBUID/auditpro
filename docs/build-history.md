@@ -3121,3 +3121,22 @@ both added commercial fields to products, and a banned list would have missed ea
 **Deliberately not in this build:** the visible message for a refused master save (its own pre-invite
 job); the invoice loop taking the category from the invoice's reading rather than the review screen;
 cleaning old supplier names or prices already copied between venues (there is one venue today).
+
+## "SAVED" MEANS EVERY PART OF IT LANDED (desktop r108, phone r106 / P2)
+
+Written 29 Dec 2026. Decisions, tests, hashes and live checks: `docs/auth-design.md` §4 "P2". Rules:
+`CLAUDE.md` "Saving".
+
+**Traps met while building it:**
+- Two refusals close together: the second one's read-back was skipped because the first was still running.
+  `saveRunRestores` now looks again.
+- A refused finalise or roll over must bring the staged count back, and only at its own venue:
+  `stagedCountSnapshot` holds it while another venue's stocktake is open.
+- A phone save whose ANSWER was lost is already stored; Retry of a new product must see its own row there
+  (same name, same vessel) and not call it a clash.
+- `restoreVenue` refills the venue object in place: other code holds references to it.
+
+**Unchanged on purpose:** `saveProduct` still copies tare and full weight into the same-named product of every
+other venue the login works on; re-importing sales still adds to the period's totals; the report record is
+kept in the venue record, not in the period's own row; a phone or a second desktop can still overwrite (the
+next job).

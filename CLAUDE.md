@@ -9,7 +9,7 @@ apps with Supabase persistence. No framework, no build step — pure vanilla JS.
 
 **Build history:** the full per-build write-ups (r79–r100 — rationale, live measurements, harness results, deliberately-deferred items) are in `docs/build-history.md`, which is NOT auto-loaded; read the relevant section before changing that area.
 
-**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0–B6 done as of 20 Dec 2026 (B6 apart from four live checks that wait on real use; the owner's own account jobs were finished 28 Dec 2026). B0, B1, B2 and B3a were done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) was pushed and live 30 Nov, and "B3A Test" is deleted (verified live 30 Nov: nothing left behind). B3b = r104 (phone sign-in, venue-tagged counts, plus the desktop delete-label fix) was pushed and live 30 Nov, and Jeremy's live checks passed 9 Dec, confirmed on the server (AP-3128 rewritten 9 Dec, tagged `c_1775024388916`). The check found that a re-sync under an old code overwrites that code's earlier count (see "Mobile → Desktop handoff"). **r105 (count identity, not a B step) fixes it: its SQL (`sql/r105-count-id.sql`) was applied and verified 10 Dec, r105 was pushed and live the same day, and Jeremy's live checks passed 11 Dec, confirmed on the server (AP-5723 and AP-3128 untouched).** r105 also removes the desktop's `IS NULL` import fallback (B5.4 prerequisite 2). B4 (Worker enforce) is live: deployed 10 Dec 2026 with `AUTH_MODE=enforce` (Cloudflare version `6de39e40`, byte-identical to `c308c10`), and its live checks passed (`docs/auth-design.md` §7, with the one-step rollback). **B5.1 (lock `ap_products`, deny all) is live: applied and verified 15 Dec 2026** (`b837b70`; verify 14/14; the publishable key alone now gets `401` there; `docs/auth-design.md` §4 "B5.1"). **B5.2 (lock `ap_batches`, owner only) is done: applied and verified 15 Dec 2026** (`facab85`; verify 18/18; the publishable key alone now gets `401` there). Its owner-save check (L2) first failed on a pre-existing app bug: Save batch had never saved (it sent `on_conflict=slug`). **r106 (desktop only) fixed that: pushed and live 15 Dec 2026, and L2 then passed** (the owner's save created row 1, `[]`; `docs/auth-design.md` §4 "B5.2"). **B5.3 (lock `ap_master_products`: read `is_staff()`, write `is_owner()`) is live: applied and verified 15 Dec 2026** (`0cef1c8`; verify 21/21; the publishable key alone now gets `401` there; live checks L1–L4 passed; `docs/auth-design.md` §4 "B5.3"). Jeremy decided §6 note 3 the same day: master writes stay owner-only, and a visible "master save refused" message joins the pre-invite gate. **B5.4 (lock `ap_mobile_counts`, per venue: `can_work(client_slug)`; no DELETE; an update must leave the count tagged; §3 as amended by Jeremy 16 Dec 2026) is live: applied and verified 16 Dec 2026** (`2fab406`; verify 21/21; the publishable key alone now gets `401` there; live checks L1–L3 passed; `docs/auth-design.md` §4 "B5.4"). **L4 (the phone's sync through the lock) is pending: Jeremy's next real Accept & sync is the check.** **B5.5 (lock `ap_audit_sessions`, per venue: `can_work(client_slug)`; no DELETE; every save tagged; a trigger keeps each period at its venue; §3 as amended by Jeremy 16 Dec 2026) is live: applied and verified 16 Dec 2026** (`bd3caff`; verify 23/23; the publishable key alone now gets `401` there; live checks L1–L3 passed; `docs/auth-design.md` §4 "B5.5"). **The first new period through the lock is pending: Jeremy's next real Close period & roll over is the check.** **B5.6 (lock `ap_clients`, last: read and save `can_work(slug)`, add and delete `is_owner()`, a client member reads nothing, a trigger keeps each venue's slug; decided by Jeremy 16 Dec 2026) is live: applied and verified 18 Dec 2026** (`38e99b7`; verify 25/25; the publishable key alone now gets `401` on all eight tables; live checks L1–L4 passed; `docs/auth-design.md` §4 "B5.6"). **B5 is complete: every table is locked.** **B6 (close-out) is done (20 Dec 2026)**, apart from the items at the end of this paragraph: Step 1 (the read-only survey) was done 18 Dec 2026, and public sign-ups were turned off, the old `audit-proxy` Worker deleted and an Anthropic spend limit set the same day. **B6.1** (`sql/b6-1-default-privileges.sql`: new tables, counters and functions start locked) **is live: applied and verified 19 Dec 2026** (`e00b0a7`; verify 14/14; the publishable key alone still gets `401` on all eight tables). The Worker's AI-route limits (`e00b0a7`) **are live: deployed and verified 19 Dec 2026** (Cloudflare version `f44355df`, byte-identical to the commit; W1–W3 passed, W4 waits for the next real invoice) (`docs/auth-design.md` §4 "B6", §7 "B6"). The final verify (`sql/b6-final-verify.sql`, 41 checks) and the owner's summary (`docs/security-summary.md`) were written 20 Dec 2026, and **the final verify ran live the same day: all 41 checks ok** (as committed in `4f8be47`; the publishable key alone still gets `401` on all eight tables). **Still open:** four live checks that wait on real use (the Worker's W4, the first real Reports AI commentary, B5.4's L4, B5.5's first new period). The owner's own account jobs are done (28 Dec 2026: a second sign-in step on all four accounts, and the old GitHub token is confirmed revoked: Security items 3 and 9). **P1 (pre-invite job 1: the master list keeps approved fields only; r107 + `sql/p1-master-approved-fields.sql`) is live: SQL applied and verified 28 Dec 2026, r107 pushed the same day** (as committed in `db42d12`; p1-verify 10/10, final verify 45/45; the publishable key alone still gets `401` on all eight tables). r107's live checks L1 and L2 passed the same day; **L3 is pending: after Jeremy's next real invoice import, the master sub-categories must still be there** (`docs/auth-design.md` §4 "P1").
+**Auth design:** the agreed roles (owner / auditor / client — no others), the `private.*` helpers, the intended B5 table policies and the B0–B6 build plan are in `docs/auth-design.md`, which is NOT auto-loaded and is the **authority**. Read it before any auth, RLS, sign-in or Worker-auth work; never reconstruct the design from SQL or memory. **Status: B0–B6 done as of 20 Dec 2026 (B6 apart from four live checks that wait on real use; the owner's own account jobs were finished 28 Dec 2026). B0, B1, B2 and B3a were done as of 30 Nov 2026 (B1 applied live and verified 24 Nov; B2 Worker deployed live and verified 25 Nov; B3a = r102, desktop sign-in, pushed and live 30 Nov, and Jeremy's 8 live checks all passed). r103 (desktop only: an owner-only, typed-name "Delete venue"; not a B step) was pushed and live 30 Nov, and "B3A Test" is deleted (verified live 30 Nov: nothing left behind). B3b = r104 (phone sign-in, venue-tagged counts, plus the desktop delete-label fix) was pushed and live 30 Nov, and Jeremy's live checks passed 9 Dec, confirmed on the server (AP-3128 rewritten 9 Dec, tagged `c_1775024388916`). The check found that a re-sync under an old code overwrites that code's earlier count (see "Mobile → Desktop handoff"). **r105 (count identity, not a B step) fixes it: its SQL (`sql/r105-count-id.sql`) was applied and verified 10 Dec, r105 was pushed and live the same day, and Jeremy's live checks passed 11 Dec, confirmed on the server (AP-5723 and AP-3128 untouched).** r105 also removes the desktop's `IS NULL` import fallback (B5.4 prerequisite 2). B4 (Worker enforce) is live: deployed 10 Dec 2026 with `AUTH_MODE=enforce` (Cloudflare version `6de39e40`, byte-identical to `c308c10`), and its live checks passed (`docs/auth-design.md` §7, with the one-step rollback). **B5.1 (lock `ap_products`, deny all) is live: applied and verified 15 Dec 2026** (`b837b70`; verify 14/14; the publishable key alone now gets `401` there; `docs/auth-design.md` §4 "B5.1"). **B5.2 (lock `ap_batches`, owner only) is done: applied and verified 15 Dec 2026** (`facab85`; verify 18/18; the publishable key alone now gets `401` there). Its owner-save check (L2) first failed on a pre-existing app bug: Save batch had never saved (it sent `on_conflict=slug`). **r106 (desktop only) fixed that: pushed and live 15 Dec 2026, and L2 then passed** (the owner's save created row 1, `[]`; `docs/auth-design.md` §4 "B5.2"). **B5.3 (lock `ap_master_products`: read `is_staff()`, write `is_owner()`) is live: applied and verified 15 Dec 2026** (`0cef1c8`; verify 21/21; the publishable key alone now gets `401` there; live checks L1–L4 passed; `docs/auth-design.md` §4 "B5.3"). Jeremy decided §6 note 3 the same day: master writes stay owner-only, and a visible "master save refused" message joins the pre-invite gate. **B5.4 (lock `ap_mobile_counts`, per venue: `can_work(client_slug)`; no DELETE; an update must leave the count tagged; §3 as amended by Jeremy 16 Dec 2026) is live: applied and verified 16 Dec 2026** (`2fab406`; verify 21/21; the publishable key alone now gets `401` there; live checks L1–L3 passed; `docs/auth-design.md` §4 "B5.4"). **L4 (the phone's sync through the lock) is pending: Jeremy's next real Accept & sync is the check.** **B5.5 (lock `ap_audit_sessions`, per venue: `can_work(client_slug)`; no DELETE; every save tagged; a trigger keeps each period at its venue; §3 as amended by Jeremy 16 Dec 2026) is live: applied and verified 16 Dec 2026** (`bd3caff`; verify 23/23; the publishable key alone now gets `401` there; live checks L1–L3 passed; `docs/auth-design.md` §4 "B5.5"). **The first new period through the lock is pending: Jeremy's next real Close period & roll over is the check.** **B5.6 (lock `ap_clients`, last: read and save `can_work(slug)`, add and delete `is_owner()`, a client member reads nothing, a trigger keeps each venue's slug; decided by Jeremy 16 Dec 2026) is live: applied and verified 18 Dec 2026** (`38e99b7`; verify 25/25; the publishable key alone now gets `401` on all eight tables; live checks L1–L4 passed; `docs/auth-design.md` §4 "B5.6"). **B5 is complete: every table is locked.** **B6 (close-out) is done (20 Dec 2026)**, apart from the items at the end of this paragraph: Step 1 (the read-only survey) was done 18 Dec 2026, and public sign-ups were turned off, the old `audit-proxy` Worker deleted and an Anthropic spend limit set the same day. **B6.1** (`sql/b6-1-default-privileges.sql`: new tables, counters and functions start locked) **is live: applied and verified 19 Dec 2026** (`e00b0a7`; verify 14/14; the publishable key alone still gets `401` on all eight tables). The Worker's AI-route limits (`e00b0a7`) **are live: deployed and verified 19 Dec 2026** (Cloudflare version `f44355df`, byte-identical to the commit; W1–W3 passed, W4 waits for the next real invoice) (`docs/auth-design.md` §4 "B6", §7 "B6"). The final verify (`sql/b6-final-verify.sql`, 41 checks) and the owner's summary (`docs/security-summary.md`) were written 20 Dec 2026, and **the final verify ran live the same day: all 41 checks ok** (as committed in `4f8be47`; the publishable key alone still gets `401` on all eight tables). **Still open:** four live checks that wait on real use (the Worker's W4, the first real Reports AI commentary, B5.4's L4, B5.5's first new period). The owner's own account jobs are done (28 Dec 2026: a second sign-in step on all four accounts, and the old GitHub token is confirmed revoked: Security items 3 and 9). **P1 (pre-invite job 1: the master list keeps approved fields only; r107 + `sql/p1-master-approved-fields.sql`) is live: SQL applied and verified 28 Dec 2026, r107 pushed the same day** (as committed in `db42d12`; p1-verify 10/10, final verify 45/45; the publishable key alone still gets `401` on all eight tables). r107's live checks L1 and L2 passed the same day; **L3 is pending: after Jeremy's next real invoice import, the master sub-categories must still be there** (`docs/auth-design.md` §4 "P1"). **P2 (pre-invite job 2: a save that did not land is always visible; desktop r108 + phone r106, no SQL) is written, tested and committed 29 Dec 2026, NOT pushed** (`docs/auth-design.md` §4 "P2"). **Next, before the first invite: the overwrite job (backlog 2), with `updated_at`.**
 
 **Security summary:** `docs/security-summary.md` is the owner's short version (who can do what, how it is protected, what was tested live, the accepted risks, how to undo each piece). `sql/b6-final-verify.sql` re-checks the whole database end state in one read-only run. Keep both in step with `docs/auth-design.md`, which stays the authority.
 
@@ -26,7 +26,7 @@ The **display name is "Jeremyaibuild"**. The rename in r69 was **display text ON
 | **GitHub Pages URL** | `/auditpro/` | https://jeremyaibuid.github.io/auditpro/ |
 | **Cloudflare proxy** | `auditpro-proxi` | https://auditpro-proxi.jeremyaibuid.workers.dev |
 | **Local folder** | `C:\Users\Sculp\Documents\auditpro` | |
-| **localStorage keys** | mobile: `auditpro_mobile_v1`, `auditpro_migrated_v3`, `ap_version`, and since r104 `sb-hjtguzieguogfjbwikwt-auth-token` · desktop (r102): `sb-hjtguzieguogfjbwikwt-auth-token` | the `sb-…` key is supabase-js's stored login, the desktop's **only** localStorage use. Desktop and phone share ONE origin (`jeremyaibuid.github.io`), so in the same browser they share that login: signing out of one signs out the other. An iOS home-screen app has storage of its own, separate from Safari. Clearing the key signs that browser out; the phone's counts (`auditpro_mobile_v1_<slug>`) do not depend on it |
+| **localStorage keys** | mobile: `auditpro_mobile_v1`, `auditpro_migrated_v3`, `ap_version`, since r106 `auditpro_mobile_pending_v1` (product changes waiting to be saved), and since r104 `sb-hjtguzieguogfjbwikwt-auth-token` · desktop (r102): `sb-hjtguzieguogfjbwikwt-auth-token` | the `sb-…` key is supabase-js's stored login, the desktop's **only** localStorage use. Desktop and phone share ONE origin (`jeremyaibuid.github.io`), so in the same browser they share that login: signing out of one signs out the other. An iOS home-screen app has storage of its own, separate from Safari. Clearing the key signs that browser out; the phone's counts (`auditpro_mobile_v1_<slug>`) do not depend on it |
 | **SW cache name** | `auditpro-v11` | in `sw.js` (see Repo Files — sw.js is not actually registered) |
 | **Console prefix** | `[AuditPro]` | ~26 sites in index.html, 6 in mobile.html |
 | **Supabase tables** | `ap_*` | `ap_clients`, `ap_master_products`, … |
@@ -70,8 +70,8 @@ the two stamps are usually different and that is correct — not a bug to "fix".
 
 | File | `APP_VERSION` | Location |
 |------|---------------|----------|
-| `index.html` | `2026-06-10-r107` (pushed 28 Dec 2026) | `index.html:19070` |
-| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r105` | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r102 and r103 were desktop-only; **r104 and r105 touched both**; r106 and r107 are desktop-only) |
+| `index.html` | `2026-06-10-r108` (committed 29 Dec 2026, **not pushed yet**; live: r107) | `index.html:19598` |
+| `mobile.html` / `mobile2.html` | `3.8-2026-06-10-r106` (committed 29 Dec 2026, **not pushed yet**; live: r105) | `mobile.html:8` (mobile keeps the `3.8-` app-generation prefix; r102 and r103 were desktop-only; r104 and r105 touched both; r106 and r107 were desktop-only. **Exception, by Jeremy's decision: pre-invite job 2 is desktop r108 and phone r106**) |
 
 - **Bump `APP_VERSION` on EVERY build** — it is the only way to confirm a deploy landed.
   Desktop logs it on load (`[AuditPro] build …`); mobile compares it against
@@ -283,29 +283,19 @@ Each exists because skipping it once shipped a defect or a false claim.
 
 ## Backlog
 Small jobs, done by hand. Remove an item once it is done and checked.
-1. **Fix the cocktail-batch Delete button.** Each batch card's Delete calls `deleteBatch(id)`, which
-   does not exist: the click throws a console error and nothing is deleted (pre-existing, found
-   15 Dec 2026). The fix should drop the batch from `batches` and save the list with
-   `dbSaveBatches()`: every batch lives in row 1, and since B5.2 `authenticated` has no DELETE on
-   `ap_batches`.
-2. **Make the repo private, later. No action now.** Jeremy decided on 16 Dec 2026 that the repo
+1. **Make the repo private, later. No action now.** Jeremy decided on 16 Dec 2026 that the repo
    stays PUBLIC for now. GitHub Free turns off Pages for a private repo, which would take both apps
    offline. The plan is to upgrade to GitHub Pro first, then switch the repo to private; Pages keeps
    working on Pro. Until then every public-repo rule stands: no venue-data backups and no key values
    in the repo. Going private later will not unpublish what was already public: existing clones and
    forks keep the history (Security item 2).
-3. **Fix Client info's Save: it sends nothing** (pre-existing, found 16 Dec 2026 in B5.6's census).
-   Edit writes each field into the venue in memory (`activeClient.info…`, on change), and Save
-   (`toggleClientInfoEdit`) only redraws the page. The edit reaches the server only if some other
-   venue save happens later in the same session (it sends the whole venue); otherwise a reload loses
-   it. The fix: Save calls `dbSaveClient(activeClient)` and reports a failure like every other save.
-4. **Narrow the phone's product push (a lost-update risk).** `pushProductToSupabase` reads the whole
+2. **The overwrite job: next, before the first invite (decided by Jeremy, 29 Dec 2026).** Two desktops, or the phone and a desktop, can overwrite each other. Narrow the phone's product push: `pushProductToSupabase` reads the whole
    venue (`select=data`), changes `products`, and PATCHes the whole `data` back. A desktop save that
    lands between that read and that write is overwritten (Jeremy, 16 Dec 2026). Read in the code, not
    measured: the reverse also holds, since every desktop save sends the whole venue as the desktop
    loaded it, so it overwrites a phone push made after that load. Fix later with a narrower write
    (only the one product).
-5. **`ap_clients.updated_at` is never set.** The live row reads 8 May 2026 although it has been saved
+3. **`ap_clients.updated_at` is never set** (part of the overwrite job above). The live row reads 8 May 2026 although it has been saved
    many times since: no app sends it and no trigger sets it. Fix later, in the app or with a trigger;
    a trigger on `ap_clients` would be a second one beside B5.6's keep-slug trigger, so B5.6's verify
    (check 11) and its rollback guard would have to be updated with it.
@@ -702,8 +692,9 @@ exactly like an empty account.
 - **`fetch` only REJECTS on network errors — always check `r.ok`.** Pre-r98 `dbSaveClient` said
   "✓ Saved" on every HTTP rejection.
 - **Failures are PERSISTENT, never a 1.8 s toast:** `renderDbDownBanner` (`#db-down-banner`);
-  `dbDownText(what)` is the one wording; `reportWriteFailure(what, reason, status, detail)` is the
-  ONE write-failure surface. Only `unreachable` flips `_dbDown` — an `http` failure means the
+  `dbDownText(what)` is the one wording; since r108 the save list
+  (`saveAndReport`, see "Saving") is the write-failure surface, and `reportWriteFailure` serves only
+  `addClient` and Delete venue. Only `unreachable` flips `_dbDown` — an `http` failure means the
   server is alive. `refuseWriteBackendDown(what)` (TRUE = refused) guards 8 write entry points;
   reads stay usable. `_dbDown` is **never** inferred from `clients.length === 0`.
 - **Mobile `loadProductsFromSupabase` reports every failure since r104.** Each outcome is a state in
@@ -733,11 +724,39 @@ exactly like an empty account.
 - **Only PDFs are stored.** Both invoice inputs accept photos and the AI reads them; a photo is
   refused by name and no copy is kept.
 - **An upload failure is NOT a database failure.** Own persistent banner (`#upload-fail-banner`),
-  one wording (`invoiceUploadFailText`), never touches `_dbDown`/`_dbSaveFail` — r98's
+  one wording (`invoiceUploadFailText`), never touches `_dbDown` or the save list (r108) — r98's
   `reportWriteFailure` would say the invoice wasn't saved and refuse every DB write.
   **`retryInvoiceUploads()` is the ONLY recovery path:** re-importing an invoice skips the upload,
   and `attachInvoicePDF` has **no caller**. Retry re-resolves the invoice by slug + ref.
 - Existing links are signed by Storage's own URL-signing key, not the API keys.
+
+## Saving (r108 / P2) — "✓" means every part of it landed
+One click often sends several saves. Until r108 the ✓ came up when one landed (or before any had), and a
+later save cleared the message of one that had failed. Details: `docs/auth-design.md` §4 "P2".
+- **Every action that saves goes through `saveAndReport(what, issue, onSaved, onNotSaved)`.** `issue` is
+  SYNCHRONOUS (no `await` before a save in it), nested calls join the outer action, and **the ✓, and
+  anything that must not happen until it is stored (the rollover backup, an invoice going back to the
+  review bay), goes in `onSaved`**. Never put a ✓ after a `dbSave…` call.
+- Each save is a key in `_saveItems` (`client:<slug>`, `session:<id>`, `master:<slug>`, `batches`). It
+  sends the WHOLE stored object, one request at a time per key; a later save that lands covers an earlier
+  one of the SAME key only.
+- **Refused** (403 or `norows`): the message stays until dismissed and `restoreVenue` reads the venue back,
+  filling the same object in place. **No connection / server error / signed out:** the change stays in
+  memory, Retry sends exactly what failed, and `onSaved` runs then. `dbLoadAll` refuses to run over unsaved
+  work; closing the tab warns; "Discard and reload" is the only way to drop it.
+- **`_isOwner`** (true / false / null = not known) comes from `refreshOwnerFlag` at load. Not `true`: no
+  master save is sent (a message says the shared list was not changed), **the density box is locked**
+  (`applyDensityLock`, `densityToSave`), and no cocktail-batch buttons. Tare is NOT locked: density is the
+  only field a load takes from master (measured).
+- **Batches** are one row: `dbSaveBatches` refuses unless `_batchesLoaded` (a failed load used to be saved
+  over the stored list). Editing keeps the batch in the list (`_editingBatchId`).
+- **Client info** is edited on a copy (`_ciDraft`), never in the venue.
+- **Sales quantities:** a row of the sales table on screen is not a row of the import (variants are combined,
+  categories filtered). Use `_salesTableRows[i]._src`.
+- **Phone (r106):** `pushProductToSupabase(prod, intent, before)` first writes the change to
+  `auditpro_mobile_pending_v1`, then sends it, one at a time. Kept until it lands (Retry, signal back, next
+  venue load); refused → a lasting message and `before` is put back. A change made under another login is
+  not sent. The phone's Save batch is gone: it never saved anything.
 
 ## Sign-in (r102 / B3a) — desktop only
 The desktop signs in with a Supabase Auth login (email + password; public sign-up is OFF since 18 Dec 2026: it was ON until then, contrary to what this file said, and B6 turned it off; a self-made login got no profile, so it reached nothing; no
@@ -1114,7 +1133,9 @@ full annotated list (as at r99) is in `docs/build-history.md`.
 navigate(page) / renderPage(page) / selectClientOnly(id) / selectClient(id)
 addClient() / deleteClient(id) / deleteActiveVenue() / openDeleteVenueModal(c) / confirmDeleteVenue(id, typed)   // owner-only (r102 / r103)
 dbLoadAll()      // master + clients + sessions + batches; density merge; seq backfill
-dbSaveProducts(c) / dbSaveClient(c) / dbSaveSession(c, sess)   // all report failures (r98)
+saveAndReport(what, issue, onSaved, onNotSaved)   // r108 — wraps EVERY action that saves; ✓ only in onSaved
+dbSaveClient(c) / dbSaveSession(c, sess) / dbSaveBatches() / dbSaveMasterRow(slug, row)   // r108: call them inside `issue`
+saveRetry() / saveDiscardAndReload() / saveNote(text, tone) / saveRunRestores() / restoreVenue(slug)   // r108
 uploadInvoicePDF(file, ref, slug) / invoiceStorageRef(ref) / retryInvoiceUploads()   // r100 — via the Worker
 
 // Period lifecycle — currentSession = ACTIVE (writes); viewedSession = DISPLAY (reads only)
@@ -1207,31 +1228,31 @@ netMarkOffline() / netMarkOnline() / netReconnected() / syncReasonText(res)
 
 ## Constants in the Desktop App
 ```javascript
-// Line refs re-grepped at r107. They drift on EVERY build — re-grep, never trust the number.
-const MASTER_FIELDS            // :2639 — r107: the ONLY product fields that may leave a venue (= the P1 trigger's list)
-const PROD_SUBCATS            // index.html:6066 — { Spirits:[…], Beer:[…], … }
-const CAT_ORDER_PROD          // :6541 — ['Spirits','Beer','Wine','RTD','Soft drinks','Food','Cocktails','Other']
-const CAT_COLORS_PROD         // :6542 — { Spirits:{bg,text,icon}, … }
-const SUBCAT_ORDER            // :6552
-const SUBCAT_ICONS            // :6557 — { Gin:'🌿', Vodka:'🫧', … }
-const SUBCAT_BREAKDOWN_CATS   // :7725 — new Set(['Spirits'])
-const DENSITY                 // :7749 — { spirits:0.9467, wine:0.9805, beer:1.014, liqueur:1.06 }
-const REPORT_CAT_THRESHOLDS   // :4059
-const VAR_PCT_MIN_EXPECTED    // :8940 — 1 unit; below this no variance % is quoted (r81)
-const AGG_PCT_MIN_EXPECTED_VAL // :4181 — r93: $1 of expected holding required to quote an AGGREGATE %
-const AGG_PCT_MAX_ABS         // :4182 — r93: 100%; a variance may not exceed the holding it measures
-const PACK_UNKNOWN_TITLE      // :9087 — the ONE unexpanded-case wording (r87)
-const ADJUSTMENT_REASONS      // :14701 — transfer_in/out, wastage, breakage, staff, promo, sample, other (r82)
-const INV_CONFIDENT_KINDS     // :12790 — r88: ['code','barcode','exact']: green + collapsed
-const BULK_PRICE_SOURCE       // :6790 — 'bulk price edit' (r96 costHistory provenance)
-const BP_BLANK_MEANS_TEXT     // :6795 — the ONE 'a blank box is not $0.00' wording (r96)
-const BACKUP_SCHEMA_VERSION   // :18662 — export schema: 1 (r99) → 2 (r102: + ap_profiles, ap_memberships) → 3 (r105: + ap_mobile_counts)
-const BACKUP_TABLES           // :18684 — the four tables dbLoadAll reads + the two auth tables (r102) + ap_mobile_counts (r105); per-table `order`
-const BACKUP_NOT_INCLUDED     // :18697 — stated exclusions: Storage PDFs, ap_products, keys, Supabase Auth itself
-const INVOICE_UPLOAD_URL      // :13589 — r100: the Worker's /invoice-pdf route
-const INVOICE_UPLOAD_MAX_BYTES // :13592 — r100: 10 MB; MUST equal MAX_PDF_BYTES in the Worker
-const WORKER_URL              // :17646 — r102: the Worker root (the 4 AI call sites)
-const APP_VERSION             // :19070
+// Line refs re-grepped at r108. They drift on EVERY build — re-grep, never trust the number.
+const MASTER_FIELDS            // :2640 — r107: the ONLY product fields that may leave a venue (= the P1 trigger's list)
+const PROD_SUBCATS            // index.html:6121 — { Spirits:[…], Beer:[…], … }
+const CAT_ORDER_PROD          // :6607 — ['Spirits','Beer','Wine','RTD','Soft drinks','Food','Cocktails','Other']
+const CAT_COLORS_PROD         // :6608 — { Spirits:{bg,text,icon}, … }
+const SUBCAT_ORDER            // :6618
+const SUBCAT_ICONS            // :6623 — { Gin:'🌿', Vodka:'🫧', … }
+const SUBCAT_BREAKDOWN_CATS   // :7837 — new Set(['Spirits'])
+const DENSITY                 // :7861 — { spirits:0.9467, wine:0.9805, beer:1.014, liqueur:1.06 }
+const REPORT_CAT_THRESHOLDS   // :4087
+const VAR_PCT_MIN_EXPECTED    // :9052 — 1 unit; below this no variance % is quoted (r81)
+const AGG_PCT_MIN_EXPECTED_VAL // :4209 — r93: $1 of expected holding required to quote an AGGREGATE %
+const AGG_PCT_MAX_ABS         // :4210 — r93: 100%; a variance may not exceed the holding it measures
+const PACK_UNKNOWN_TITLE      // :9199 — the ONE unexpanded-case wording (r87)
+const ADJUSTMENT_REASONS      // :14916 — transfer_in/out, wastage, breakage, staff, promo, sample, other (r82)
+const INV_CONFIDENT_KINDS     // :12983 — r88: ['code','barcode','exact']: green + collapsed
+const BULK_PRICE_SOURCE       // :6856 — 'bulk price edit' (r96 costHistory provenance)
+const BP_BLANK_MEANS_TEXT     // :6861 — the ONE 'a blank box is not $0.00' wording (r96)
+const BACKUP_SCHEMA_VERSION   // :19207 — export schema: 1 (r99) → 2 (r102: + ap_profiles, ap_memberships) → 3 (r105: + ap_mobile_counts)
+const BACKUP_TABLES           // :19229 — the four tables dbLoadAll reads + the two auth tables (r102) + ap_mobile_counts (r105); per-table `order`
+const BACKUP_NOT_INCLUDED     // :19242 — stated exclusions: Storage PDFs, ap_products, keys, Supabase Auth itself
+const INVOICE_UPLOAD_URL      // :13782 — r100: the Worker's /invoice-pdf route
+const INVOICE_UPLOAD_MAX_BYTES // :13785 — r100: 10 MB; MUST equal MAX_PDF_BYTES in the Worker
+const WORKER_URL              // :17865 — r102: the Worker root (the 4 AI call sites)
+const APP_VERSION             // :19598
 ```
 
 ---

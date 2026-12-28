@@ -1810,13 +1810,62 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
 
 - ~~strip the commercial fields from the master catalogue~~: **done 28 Dec 2026** ("P1", just below: the
   SQL applied and verified, r107 pushed the same day);
-- show a visible message when a master save is refused, not just a console warning. Since B5.3,
+- a visible message when a master save, or any save, is refused: **written 29 Dec 2026, not pushed** ("P2",
+  below; tick off when live). Since B5.3,
   master writes are owner-only (§6 note 3, decided 15 Dec 2026), so an auditor's density or product
   edit stays in the venue's own products and never reaches master;
+- the overwrite job: the phone's product push and two desktops can overwrite each other; set `updated_at`
+  (added by Jeremy, 29 Dec 2026; the next job);
 - an escaping/injection pass;
 - ~~make the backup owner-only~~: **done in r102** (B3a). `runBackupExport` asks `authCheckOwner()`
   before it reads a single table, and refuses anyone but the owner (ticked off 16 Dec 2026);
 - decide how clients get published reports.
+
+### P2 — a save that did not land is always visible (written 29 Dec 2026, not pushed)
+
+Pre-invite job 2. Desktop r108 and phone r106; **no SQL and no Worker change**. The rules for the code are in
+`CLAUDE.md` "Saving".
+
+**Decided by Jeremy, 29 Dec 2026:**
+- **Density: master wins.** For anyone but the owner the density box is read-only, with the note "Set on the
+  shared product list — ask the owner to change it". The owner's edit goes to master as before. Tare is not
+  locked: it may differ by venue. (Measured: density is the only field a load takes from master.)
+- "✓" only when every save in the action landed; refused → a lasting message and the stored values back on
+  screen; no connection or a server error → the change is kept, with Retry and "Discard and reload".
+- Client info's Save really saves. Cocktail batches: owner-only buttons, Edit then Cancel keeps the batch, no
+  save after a failed load, Delete works. Sales edits, Zero all sales and the sales import save to the open
+  period, and are refused when it is closed.
+- An auditor's roll over ends with "Period closed. Ask the owner to download a backup."
+- A login with no venue is told so, on both apps. The phone's Save batch is removed.
+- **The overwrite problem (phone push, two desktops) and `updated_at` are the next job, before the first
+  invite.**
+
+**Also found and fixed on the way:** editing a quantity in the sales table changed the wrong line when the
+table was filtered or a product had variants; POS waste rows were added to the venue before the import was
+confirmed; a sales import could land in a closed period; an invoice went back to the review bay even when its
+removal was refused (a second import would then count it twice).
+
+**Tested 29 Dec 2026** on the local database with the real SQL and the whole apps, as owner, auditor, client
+member and a login with no role: desktop 3,426 checks (42 save actions, each with a 403, 0 rows, a server
+error and no connection, on every table it writes and on all of them), phone 337; 51 broken copies, all
+caught. Variance and reports against r107: the functions behind the numbers are byte-identical, and 126,726
+values over 3 periods in 5 states had 0 differences. Not seen in a real browser, and no auditor or client
+login exists live.
+
+| File (as committed) | sha256 |
+|---|---|
+| `index.html` | `2812d629623efc4429906c10fe7090692d05da32ce3ef28b7a04c71e57e5906c` |
+| `mobile.html` = `mobile2.html` | `2961b1f34ffcffd969e12d801bc44bb0edf43e4e2edd45bfb47231528df552ff` |
+
+**To put it live:** push. The order of desktop and phone does not matter. **Live checks:**
+1. Desktop console shows `2026-06-10-r108`; 1 Up's variance is unchanged.
+2. Client info: edit a note, Save, reload: it is still there.
+3. Turn the network off, save a product: "Not saved yet…" stays on screen. Network on, Retry: "✓", and it is
+   there after a reload.
+4. The phone shows r106; its + menu has no "New batch".
+
+**Undo:** revert the build commit and push; nothing in the database changes. An r105 phone ignores the
+waiting list, so check no phone still shows a change waiting.
 
 ### P1 — the master list keeps approved fields only (live 28 Dec 2026)
 

@@ -98,8 +98,9 @@ Everything else in the security work (B0 to B6) is done, the owner's account job
 
 ## Before inviting an auditor or a client
 
-Not yet. Three jobs come first (the "pre-invite gate" in `docs/auth-design.md` §4): show a message when a master save is refused; a check of the app
-for injected text; and decide how clients get their reports. After that, an invite is: the owner makes
+Not yet. Four jobs come first (the "pre-invite gate" in `docs/auth-design.md` §4): show a message when a save is
+refused (written and tested 29 Dec 2026, not live yet); stop two devices overwriting each other's changes; a check
+of the app for injected text; and decide how clients get their reports. After that, an invite is: the owner makes
 the login in Supabase (Authentication → Add user), then two rows give it a role: one in `ap_profiles`
 and one in `ap_memberships` (venue and role: `auditor` or `client`). Claude writes that SQL at the time.
 
