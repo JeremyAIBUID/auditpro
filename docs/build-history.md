@@ -3124,7 +3124,7 @@ cleaning old supplier names or prices already copied between venues (there is on
 
 ## "SAVED" MEANS EVERY PART OF IT LANDED (desktop r108, phone r106 / P2)
 
-Written 29 Dec 2026. Decisions, tests, hashes and live checks: `docs/auth-design.md` §4 "P2". Rules:
+Written, pushed and live 29 Dec 2026. Decisions, tests, hashes and live checks: `docs/auth-design.md` §4 "P2". Rules:
 `CLAUDE.md` "Saving".
 
 **Traps met while building it:**
@@ -3138,5 +3138,5 @@ Written 29 Dec 2026. Decisions, tests, hashes and live checks: `docs/auth-design
 
 **Unchanged on purpose:** `saveProduct` still copies tare and full weight into the same-named product of every
 other venue the login works on; re-importing sales still adds to the period's totals; the report record is
-kept in the venue record, not in the period's own row; a phone or a second desktop can still overwrite (the
-next job).
+kept in the venue record, not in the period's own row; a phone or a second desktop can still overwrite. The
+next job fixes the overwriting and the tare copy (Jeremy, 29 Dec 2026).
