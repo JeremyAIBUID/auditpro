@@ -140,9 +140,9 @@ Use these names everywhere: SQL headers, commits, prompts, CLAUDE.md, memory.
 | **B3b** | App **r104**: sign-in on the **phone**, and the phone tags its counts with `client_slug`. (Planned as r103 until 30 Nov 2026; r103 became a desktop-only build, the owner-only "Delete venue", which is not a B step.) **Done: pushed and live 30 Nov 2026** (`31812e3`); Jeremy's live checks all passed 9 Dec 2026, and the server shows the synced count, tagged (see below). The desktop's `client_slug IS NULL` import fallback does NOT come out in r104: see "Before B5.4" below. |
 | **B4** | Worker **enforce**. **Done: deployed live 10 Dec 2026** (`c308c10`; Cloudflare version `6de39e40`; `AUTH_MODE` = `enforce`). Its live checks passed (§7, "B4 — enforce" and "Deployed, 10 Dec 2026"). |
 | **B5.1–B5.6** | Lock the six tables **one at a time**, `ap_products` first and `ap_clients` last. **B5.1** (`ap_products`, deny all): **Done: applied live and verified 15 Dec 2026** (`b837b70`; "B5.1 — lock `ap_products`", below). **B5.2** (`ap_batches`, owner only): **Done: applied live and verified 15 Dec 2026** (`facab85`). The owner's save through it passed on r106, which fixed a pre-existing Save batch bug ("B5.2 — lock `ap_batches`", below). **B5.3** (`ap_master_products`, read: staff, write: owner): **Done: applied live and verified 15 Dec 2026** (`0cef1c8`; "B5.3 — lock `ap_master_products`", below). **B5.4** (`ap_mobile_counts`, per venue, no DELETE, updates stay tagged): **Done: applied live and verified 16 Dec 2026** (`2fab406`). Its phone check L4 waits for the next real Accept & sync ("B5.4 — lock `ap_mobile_counts`", below). **B5.5** (`ap_audit_sessions`, per venue, no DELETE, every save tagged, a period keeps its venue): **Done: applied live and verified 16 Dec 2026** (`bd3caff`). Its first new period through the lock waits for the next real roll over ("B5.5 — lock `ap_audit_sessions`", below). **B5.6** (`ap_clients`, per venue, owner adds and deletes, clients read nothing, a slug is fixed): **Done: applied live and verified 18 Dec 2026** (`38e99b7`; "B5.6 — lock `ap_clients`", below). **B5 is complete: all six tables are locked.** |
-| **B6** | Close-out. **Done 20 Dec 2026**, apart from four live checks that wait on real use and the owner's own account jobs ("B6" below): Step 1 (the read-only survey) done 18 Dec 2026, with public sign-ups turned off, the old `audit-proxy` Worker deleted and an Anthropic spend limit set; **B6.1** (new tables, counters and functions start locked) **applied live and verified 19 Dec 2026** (`e00b0a7`); the Worker's AI-route limits **deployed live and verified 19 Dec 2026** (`e00b0a7`); the final verify (`sql/b6-final-verify.sql`) and `docs/security-summary.md` written 20 Dec 2026, and the final verify **run live the same day: all 41 checks ok** (`4f8be47`; see "B6" below, and §7 "B6"). |
+| **B6** | Close-out. **Done 20 Dec 2026**, apart from four live checks that wait on real use ("B6" below; the owner's own account jobs were finished 28 Dec 2026): Step 1 (the read-only survey) done 18 Dec 2026, with public sign-ups turned off, the old `audit-proxy` Worker deleted and an Anthropic spend limit set; **B6.1** (new tables, counters and functions start locked) **applied live and verified 19 Dec 2026** (`e00b0a7`); the Worker's AI-route limits **deployed live and verified 19 Dec 2026** (`e00b0a7`); the final verify (`sql/b6-final-verify.sql`) and `docs/security-summary.md` written 20 Dec 2026, and the final verify **run live the same day: all 41 checks ok** (`4f8be47`; see "B6" below, and §7 "B6"). |
 
-**Status as of 20 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5 (B5.1–B5.6) and B6 are done. B6 (close-out): Step 1 done 18 Dec 2026, B6.1 applied live and verified 19 Dec 2026, the Worker change deployed live and verified the same day, and the final verify (`sql/b6-final-verify.sql`) run live 20 Dec 2026, all 41 checks ok; the owner's summary is `docs/security-summary.md`. Still open: four live checks that wait on real use, and the owner's own account jobs ("B6", below). B3a (r102, desktop sign-in) went live on
+**Status as of 28 Dec 2026: B0, B1, B2, B3a, B3b, B4, B5 (B5.1–B5.6) and B6 are done. B6 (close-out): Step 1 done 18 Dec 2026, B6.1 applied live and verified 19 Dec 2026, the Worker change deployed live and verified the same day, and the final verify (`sql/b6-final-verify.sql`) run live 20 Dec 2026, all 41 checks ok; the owner's summary is `docs/security-summary.md`. Still open: four live checks that wait on real use ("B6", below). The owner's own account jobs were finished 28 Dec 2026. B3a (r102, desktop sign-in) went live on
 30 Nov 2026 and passed all 8 live checks. r103 (desktop: an owner-only, typed-name "Delete venue",
 not a B step) went live the same day. B3b (r104, phone sign-in and tagged counts) went live on
 30 Nov 2026 and passed its live checks on 9 Dec 2026. The check also found that a re-sync under an
@@ -1638,7 +1638,9 @@ table, so the same dialog may appear: choose **Run without RLS**.
   - the first real Reports AI commentary through the B6 Worker (§7 "B6");
   - B5.4's L4: the phone's next real Accept & sync;
   - B5.5's first new period: the next real Close period & roll over.
-- **The owner's own account jobs:** two-factor sign-in on the Cloudflare and Anthropic accounts.
+
+**The owner's own account jobs are all done (28 Dec 2026):** a second sign-in step on GitHub, Supabase,
+Cloudflare and Anthropic, and the GitHub clean-up. The details follow.
 
 **Account jobs done, 20 Dec 2026:**
 - Two-factor sign-in turned on for GitHub and Supabase (by Jeremy).
@@ -1655,6 +1657,13 @@ approval):
 - Only Cloudflare remains ("You have granted 1 application access").
 - Revoking Supabase removed only GitHub sign-in to Supabase; the Supabase account and project are
   unaffected. The SSH key "Sculp laptop" is unchanged.
+
+**Account jobs finished, 28 Dec 2026** (by Jeremy):
+- **Cloudflare:** two-factor sign-in is on.
+- **Anthropic:** the Console has no password or 2FA setting of its own (sign-in is via Google or an
+  email link). So Jeremy turned on Claude two-step verification (claude.ai → Settings → Account; it
+  also applies to Console sign-in) and secured the account he signs in with.
+- With GitHub and Supabase (20 Dec), all four accounts are done, and this item is closed.
 
 ### r104 live, and what its checks showed (9 Dec 2026)
 r104 went live on 30 Nov 2026 at 03:26:59 UTC (16:27 NZDT), when the GitHub Pages deployment of

@@ -1,6 +1,6 @@
 # Jeremyaibuild: security summary
 
-As of 21 Dec 2026. This is the short version, for the owner. The full design, every decision and every
+As of 28 Dec 2026. This is the short version, for the owner. The full design, every decision and every
 test are in `docs/auth-design.md`. To check the whole database setup in one go, run
 `sql/b6-final-verify.sql` in the Supabase SQL Editor: it changes nothing, and it should end with
 "all 41 checks ok" (as it did on its first run, 20 Dec 2026).
@@ -45,8 +45,11 @@ Today the owner's is the only login.
    (checked 20 Dec 2026), and of the apps connected to the GitHub account only Cloudflare is left (three
    never-used ones were removed 21 Dec 2026).
 7. **The owner's own accounts** (GitHub, Supabase, Cloudflare, Anthropic) can change everything above.
-   GitHub and Supabase ask for a second sign-in step (two-factor, since 20 Dec 2026); Cloudflare and
-   Anthropic are still to do.
+   All four are protected by a second sign-in step: two-factor on GitHub and Supabase (since 20 Dec
+   2026) and on Cloudflare (28 Dec 2026). The Anthropic Console has no password or two-factor setting
+   of its own (sign-in is via Google or an email link), so Claude two-step verification is on instead
+   (claude.ai → Settings → Account; it also applies to Console sign-in), and the account Jeremy signs
+   in with is secured (28 Dec 2026).
 
 ## What was tested live
 
@@ -64,6 +67,7 @@ Today the owner's is the only login.
 | The whole database setup in one check (the final verify) | 20 Dec 2026 | 41 of 41 ok; the public key alone refused on all eight tables |
 | Two-factor sign-in on GitHub and Supabase; GitHub access tokens | 20 Dec 2026 | on; none left (the old token is revoked) |
 | Apps connected to the GitHub account | 21 Dec 2026 | three never-used ones removed; only Cloudflare left |
+| Two-factor sign-in on Cloudflare; Claude two-step verification (covers the Anthropic Console) | 28 Dec 2026 | on (reported by Jeremy) |
 
 ## Accepted risks (decided by Jeremy)
 
@@ -80,13 +84,11 @@ Today the owner's is the only login.
 
 ## Still to do
 
-Everything else in the security work (B0 to B6) is done.
+Everything else in the security work (B0 to B6) is done, the owner's account jobs included (28 Dec 2026).
 
 - On next real use: an invoice read by the AI (W4); the first real Reports AI commentary; the phone's
   next Accept & sync (B5.4); the next Close period & roll over (B5.5: the console shows no
   `WRITE DID NOT LAND`, and the new period appears in the table).
-- Turn on two-factor sign-in for the Cloudflare and Anthropic accounts (GitHub and Supabase have it
-  since 20 Dec 2026).
 
 ## Before inviting an auditor or a client
 
