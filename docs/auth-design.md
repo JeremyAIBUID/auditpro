@@ -1613,8 +1613,8 @@ table, so the same dialog may appear: choose **Run without RLS**.
   - It changes nothing, and it is one SELECT.
   - PGlite has only `plpgsql`, so the extension check read a stand-in table: the one change made to
     the file under test.
-- **P1 (28 Dec 2026) added checks 17, 18, 27 and 28**, so the file now has 45. Until P1's SQL is run live,
-  17, 27 and 28 fail, and 18 too if master holds any field P1 removes; that is expected.
+- **P1 (28 Dec 2026) added checks 17, 18, 27 and 28**, so the file now has 45. **Run live
+  28 Dec 2026, after P1: all 45 checks ok** (§4 "P1").
 - **To run it:** SQL Editor → New query → paste the whole file → Run. Expect "all 45 checks ok". Any
   false: send the whole result to Claude, and roll nothing back.
 - **Run live, 20 Dec 2026** (about 11:00 NZDT; run by Claude in the claude.ai chat):
@@ -1808,8 +1808,8 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
 
 **A separate gate comes before inviting anyone else:**
 
-- strip the commercial fields from the master catalogue: **written 28 Dec 2026, NOT yet run live or
-  pushed** ("P1", just below). Tick it off once P1 is run, verified, and r107 is live;
+- ~~strip the commercial fields from the master catalogue~~: **done 28 Dec 2026** ("P1", just below: the
+  SQL applied and verified, r107 pushed the same day);
 - show a visible message when a master save is refused, not just a console warning. Since B5.3,
   master writes are owner-only (§6 note 3, decided 15 Dec 2026), so an auditor's density or product
   edit stays in the venue's own products and never reaches master;
@@ -1818,10 +1818,10 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
   before it reads a single table, and refuses anyone but the owner (ticked off 16 Dec 2026);
 - decide how clients get published reports.
 
-### P1 — the master list keeps approved fields only (written 28 Dec 2026; NOT run live, NOT pushed)
+### P1 — the master list keeps approved fields only (live 28 Dec 2026)
 
-Pre-invite job 1. Every auditor, at any venue, can read every master row (B5.3), and the desktop used to
-save the WHOLE product there when it was new: cost, price history, sell price, supplier.
+Pre-invite job 1. Every auditor, at any venue, can read every master row (B5.3), and until r107 the desktop
+saved the WHOLE product there when it was new: cost, price history, sell price, supplier.
 
 **Decided by Jeremy, 28 Dec 2026:**
 - **The rule: no venue's prices or suppliers reach another venue or the shared master.**
@@ -1853,7 +1853,25 @@ and grants are B5.3's, untouched.
 **To add a field to master later:** put it in `MASTER_FIELDS` (index.html), the trigger's function,
 `p1-verify.sql` and `b6-final-verify.sql` (checks 18 and 28) together.
 
-**Run order** (Jeremy, or the claude.ai chat):
+**Applied live and verified, 28 Dec 2026** (about 17:05 NZDT, by Claude in the claude.ai chat, after Jeremy
+downloaded a backup):
+- `sql/p1-master-approved-fields.sql` was byte-identical to `db42d12` (sha256 `fb1ac8d5…6090`).
+- **Its result row was not captured.** A second Run click ran the file again, and the guard answered "P1 NOT
+  APPLIED: private.ap_master_products_approved_only() exists, so P1 has probably been run already. Nothing
+  was changed." So the first run had applied, and the second changed nothing. The proof is the three reads
+  below, not the result row.
+- Master read live afterwards: 66 rows, only the 17 approved fields, each in as many rows as before:
+  `n`, `name`, `cat`, `subcat`, `barcode`, `unitVol`, `serveVol`, `tareG`, `density` 66; `fullG`, `soldAs`
+  57; `caseBarcode`, `caseSize` 53; `barcodes` 11; `serves` 10; `vol`, `fullMl` 4. No other key.
+- `sql/p1-verify.sql` (sha256 `f7855fa2…507e`): all 10 checks ok.
+- `sql/b6-final-verify.sql` (sha256 `d53d4210…6344`): all 45 checks ok.
+- The publishable key alone: `401` on all eight tables.
+- r107 was pushed after that, the same day. Its live checks (L1–L3, step 5 below) follow the push.
+
+Do NOT run the SQL again (its guard refuses anyway); re-check with the read-only `p1-verify.sql`. The
+removed fields are only in the backup taken before the run.
+
+**Run order** (as planned; steps 1–4 are done):
 1. Desktop → Finalise audit → **Download backup**, and keep the file. The removed fields live only there.
    Add no new product on the desktop between the live check below and step 2: the guard would refuse
    (harmlessly; it changes nothing).
@@ -1876,12 +1894,12 @@ real old backup's rows; each guard; the rollback and a re-run. 602 of the deskto
 byte-identical to r106, `computeVariances` and `calculateReportData` among them. Every older verify file
 reports the same before and after P1.
 
-**What master holds now** (read-only live check, 28 Dec 2026, by the claude.ai chat; rows with the field /
+**What master held before P1** (read-only live check, 28 Dec 2026, by the claude.ai chat; rows with the field /
 rows with a real value): 66 rows, every one with a name, category, unit volume and density.
-- To be removed: `_userAdded` 4/4, `cost` 57/16, `costHistory` 53/10 (a price above 0), `costPrice`
+- Removed by P1: `_userAdded` 4/4, `cost` 57/16, `costHistory` 53/10 (a price above 0), `costPrice`
   57/10, `costPriceExGST` 53/10, `idealGP` 57/57, `lastCount` 4/0, `par` 56/3, `parunit` 56/56, `pc`
   57/15, `pcv` 57/57, `sell` 57/12, `sellPrice` 57/0, `supplier` 53/10, `supplierCode` 53/0. So real
-  costs, suppliers and sell prices ARE in master today, in about 10 to 16 rows.
+  costs, suppliers and sell prices WERE in master until P1, in about 10 to 16 rows.
 - Kept: `barcode` 66/51, `barcodes` 11/11, `caseBarcode` 53/0, `caseSize` 53/6, `cat` 66/66, `density`
   66/66, `fullG` 57/33, `fullMl` 4/4, `n` 66/66, `name` 66/66, `serves` 10/5, `serveVol` 66/59, `soldAs`
   57/57, `subcat` 66/50, `tareG` 66/34, `unitVol` 66/66, `vol` 4/4.

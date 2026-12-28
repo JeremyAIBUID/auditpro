@@ -3093,7 +3093,8 @@ Desktop only. Not a B step: B5.2's live check L2 found it (`docs/auth-design.md`
 
 ## NO VENUE'S PRICES LEAVE THAT VENUE (r107 / P1)
 
-Desktop only. Written 28 Dec 2026 with `sql/p1-master-approved-fields.sql`. The decision, the run order
+Desktop only. Written 28 Dec 2026 with `sql/p1-master-approved-fields.sql`; the SQL was applied and
+verified live that day, then r107 was pushed. The decision, the run order
 and the test results are in `docs/auth-design.md` §4 "P1".
 
 **Defects, each reproduced on r106's real code first:**
