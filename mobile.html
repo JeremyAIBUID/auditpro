@@ -5,7 +5,7 @@
 <meta charset="UTF-8">
 <script>
 // Force reload if cached version is old
-const APP_VERSION = '3.8-2026-06-10-r105';
+const APP_VERSION = '3.8-2026-06-10-r106';
 if(localStorage.getItem('ap_version') !== APP_VERSION) {
   localStorage.setItem('ap_version', APP_VERSION);
   if(performance.navigation?.type !== 1) location.reload(true);
@@ -198,11 +198,6 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);fon
 .inp-m{width:100%;background:var(--bg3);border:1px solid var(--border2);border-radius:12px;padding:13px 14px;color:var(--text);font-family:var(--font-ui);font-size:15px;outline:none;-webkit-appearance:none;}
 .inp-m:focus{border-color:var(--accent);}
 select.inp-m{cursor:pointer;}
-/* Ingredient row */
-.mb-ing-row{display:flex;gap:8px;align-items:center;margin-bottom:8px;}
-.mb-ing-row input{flex:2;min-width:0;}
-.mb-ing-row input.qty{flex:1;min-width:0;}
-.mb-ing-del{width:36px;height:36px;flex-shrink:0;border-radius:9px;background:rgba(240,80,80,0.1);border:1px solid rgba(240,80,80,0.2);color:var(--red);cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:18px;touch-action:manipulation;}
 .review-section-hdr{padding:8px 16px 6px;display:flex;align-items:center;justify-content:space-between;background:var(--bg3);border-top:1px solid var(--border);border-bottom:1px solid var(--border);}
 .review-section-name{font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:var(--text3);font-weight:600;}
 .review-row{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border);background:var(--bg);}
@@ -316,14 +311,11 @@ select.inp-m{cursor:pointer;}
     <button class="btn btn-primary" onclick="showSync()">Finish & sync to desktop</button>
   </div>
 
-  <!-- FAB — quick create product / batch -->
+  <!-- FAB — quick create product -->
   <div style="position:absolute;bottom:calc(var(--safe-bot) + 80px);right:16px;display:flex;flex-direction:column;gap:10px;z-index:10;">
     <div id="fab-options" style="display:none;flex-direction:column;gap:8px;align-items:flex-end;">
       <button onclick="closeFab();openProductFormWithName('')" style="display:flex;align-items:center;gap:10px;padding:11px 16px;border-radius:14px;background:var(--bg2);border:1px solid var(--border2);color:var(--text);font-family:var(--font-ui);font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;touch-action:manipulation;box-shadow:0 4px 16px rgba(0,0,0,0.4);">
         <span style="font-size:18px;">🍾</span> New product
-      </button>
-      <button onclick="closeFab();showScreen('screen-new-batch')" style="display:flex;align-items:center;gap:10px;padding:11px 16px;border-radius:14px;background:var(--bg2);border:1px solid var(--border2);color:var(--text);font-family:var(--font-ui);font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;touch-action:manipulation;box-shadow:0 4px 16px rgba(0,0,0,0.4);">
-        <span style="font-size:18px;">🍸</span> New batch
       </button>
     </div>
     <button id="fab-btn" onclick="toggleFab()" style="width:52px;height:52px;border-radius:50%;background:var(--accent);border:none;font-size:26px;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#0d0f12;box-shadow:0 4px 16px rgba(200,240,100,0.3);touch-action:manipulation;align-self:flex-end;">+</button>
@@ -855,81 +847,6 @@ select.inp-m{cursor:pointer;}
 </div>
 
 <!-- ═══════════════════════════════════════
-     SCREEN 7 — NEW BATCH
-════════════════════════════════════════ -->
-<div class="screen hidden" id="screen-new-batch">
-  <div class="hdr">
-    <div class="hdr-back" onclick="goBack('screen-areas')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
-    </div>
-    <div class="hdr-title">
-      <h1>New batch</h1>
-      <p>Cocktail or pre-batch recipe</p>
-    </div>
-  </div>
-
-  <div class="scroll" style="padding:16px;">
-
-    <div style="display:grid;grid-template-columns:1fr 56px;gap:10px;">
-      <div class="form-group-m"><label class="lbl-m">Batch name *</label>
-        <input class="inp-m" id="mb-name" type="text" placeholder="e.g. Espresso Martini" autocomplete="off"></div>
-      <div class="form-group-m"><label class="lbl-m">Icon</label>
-        <input class="inp-m" id="mb-icon" type="text" placeholder="🍸" maxlength="2" style="font-size:22px;text-align:center;"></div>
-    </div>
-
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-      <div class="form-group-m"><label class="lbl-m">Servings *</label>
-        <input class="inp-m" id="mb-servings" type="number" placeholder="e.g. 20" min="1" oninput="updateMobileBatchCalc()"></div>
-      <div class="form-group-m"><label class="lbl-m">Sell price ($)</label>
-        <input class="inp-m" id="mb-sell" type="number" placeholder="e.g. 18.00" step="0.01" oninput="updateMobileBatchCalc()"></div>
-    </div>
-
-    <div class="form-group-m"><label class="lbl-m">Description</label>
-      <input class="inp-m" id="mb-desc" type="text" placeholder="e.g. Pre-batched for weekend service"></div>
-
-    <!-- Vessel weights -->
-    <div style="background:rgba(200,240,100,0.05);border:1px solid rgba(200,240,100,0.18);border-radius:12px;padding:14px;margin:4px 0 14px;">
-      <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:10px;">⚖ Vessel weights</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
-        <div class="form-group-m" style="margin-bottom:0;"><label class="lbl-m">Unit volume (ml)</label>
-          <input class="inp-m" id="mb-unitvol" type="number" placeholder="e.g. 1000" min="1" oninput="autoCalcVesselWeights('mb')"></div>
-        <div class="form-group-m" style="margin-bottom:0;"><label class="lbl-m">Empty tare (g)</label>
-          <input class="inp-m" id="mb-tareg" type="number" placeholder="e.g. 210" min="0" oninput="autoCalcVesselWeights('mb')"></div>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div class="form-group-m" style="margin-bottom:0;"><label class="lbl-m">Full weight (g)</label>
-          <input class="inp-m" id="mb-fullg" type="number" placeholder="e.g. 1210" min="0" oninput="autoCalcFromFull('mb')"></div>
-        <div class="form-group-m" style="margin-bottom:0;">
-          <label class="lbl-m">Auto-calc</label>
-          <div id="mb-vessel-hint" style="font-size:11px;color:var(--text3);padding:13px 0;line-height:1.5;">Fill tare + unit vol to auto-fill full weight</div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Ingredients -->
-    <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.1em;color:var(--text3);margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--border);">Ingredients</div>
-    <div id="mb-ing-list" style="margin-bottom:10px;"></div>
-    <button class="btn btn-secondary" style="width:100%;font-size:13px;padding:12px;margin-bottom:14px;" onclick="addMobileIngRow()">+ Add ingredient</button>
-
-    <!-- Cost summary -->
-    <div style="background:var(--bg3);border-radius:10px;padding:12px 14px;margin-bottom:16px;">
-      <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;">
-        <span style="color:var(--text2);">Total cost</span><span style="font-family:var(--font-mono);color:var(--text);" id="mb-total">$0.00</span>
-      </div>
-      <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;">
-        <span style="color:var(--text2);">Cost per serve</span><span style="font-family:var(--font-mono);color:var(--text);" id="mb-per">$0.00</span>
-      </div>
-      <div style="display:flex;justify-content:space-between;font-size:13px;">
-        <span style="color:var(--text2);">Pour cost</span><span style="font-family:var(--font-mono);color:var(--accent);" id="mb-pc">—</span>
-      </div>
-    </div>
-
-    <button class="btn btn-primary" style="width:100%;margin-bottom:8px;" onclick="saveMobileBatch()">Save batch</button>
-    <button class="btn btn-secondary" style="width:100%;" onclick="goBack('screen-areas')">Cancel</button>
-  </div>
-</div>
-
-<!-- ═══════════════════════════════════════
      SCREEN 8 — SITE INFO
 ════════════════════════════════════════ -->
 <div class="screen hidden" id="screen-siteinfo">
@@ -1397,6 +1314,7 @@ async function loadProductsFromSupabase() {
       saveToStorage();
     }
     paintCollisionBanner();
+    pendingReapply(slug);   // r106
     _venueLoad = { slug, status: 'ok', count: prods.length,
                    masterWarn: mres.ok ? null : { reason: mres.reason, http: mres.status } };
     renderStatusBanners();
@@ -1405,6 +1323,7 @@ async function loadProductsFromSupabase() {
     } else {
       toast('✓ Connected to ' + session.client + ' · ' + prods.length + ' product' + (prods.length !== 1 ? 's' : ''), true);
     }
+    if(pendingAll().items.length) pendingSend();
     return true;
   } catch(e) {
     _venueLoad = { slug, status: 'failed', reason: 'error', detail: String((e && e.message) || e) };
@@ -1453,17 +1372,135 @@ async function loadProductsFromSupabase() {
 // user may already have counted lines against that in-memory object, and removing it would
 // orphan them. The refusal reports instead, and desktop FIX 4 flags the collision if the
 // row ever reaches the catalogue by another route.
-async function pushProductToSupabase(prod, intent) {
-  // r104 FIX 4 — the slug is the server's (session.clientId, from the venue list). The name-derived
-  // fallback is gone: with no venue selected there is nothing to write to.
-  const slug = session.clientId;
-  if(!slug) { toast('⚠ Not synced — no venue selected; saved on this phone only'); return; }
+// ─── r106 (pre-invite job 2) — PRODUCT CHANGES WAITING TO BE SAVED ─────────────
+// A product made on the phone, a pack size and a linked barcode each go to the venue's product list. Until
+// r106 one that did not land said so in a 2-second toast and was then forgotten: "saved on this phone only"
+// meant until the app closed (a new product until Reset). Now every such change is written to this phone
+// BEFORE it is sent, and leaves the list only when the server says it landed or refuses it:
+//   • no signal, a server error, signed out → kept, shown on every screen with Retry, and sent again by
+//     itself when signal returns or the venue loads. It survives closing the app and Reset.
+//   • refused (this login may not change it) → a message that stays until dismissed, and a pack size or
+//     barcode goes back to what it was.
+// One change per product: a second one joins the first. Its own storage key; the counts are not touched.
+const PENDING_KEY = 'auditpro_mobile_pending_v1';
+let _pending = null;          // { items: [{ slug, venue, by, name, intent, prod, before, rev, tries, reason, status }], notes: [{ id, text }] }
+let _pendingRun = null;       // the send that is running
+
+function pendingAll() {
+  if(!_pending) {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null'); } catch(e) { console.warn('[AuditPro] r106 — waiting list unreadable:', e); }
+    _pending = { items: d && Array.isArray(d.items) ? d.items : [], notes: d && Array.isArray(d.notes) ? d.notes : [] };
+  }
+  return _pending;
+}
+function pendingStore() {
   try {
-    // Load current client data — r104 FIX 2: through the ONE door (the user's token)
+    if(_pending.items.length || _pending.notes.length) localStorage.setItem(PENDING_KEY, JSON.stringify(_pending));
+    else localStorage.removeItem(PENDING_KEY);
+  } catch(e) { console.warn('[AuditPro] r106 — waiting list not stored:', e); }
+  renderStatusBanners();
+}
+function pendingNote(text) {
+  const p = pendingAll();
+  if(!p.notes.some(n => n.text === text)) p.notes.push({ id: Date.now() + '-' + p.notes.length, text });
+}
+function pendingDismissNotes() { pendingAll().notes = []; pendingStore(); }
+
+const pendingFind = (slug, name) => pendingAll().items.find(e => e.slug === slug && e.name.toLowerCase() === name.toLowerCase());
+
+// Record a change, then send it. Resolves true only when it is on the server.
+async function pushProductToSupabase(prod, intent, before) {
+  const slug = session.clientId, name = prod.n || prod.name || '';
+  if(!slug) { toast('⚠ Not saved — no venue is selected'); return false; }
+  let e = pendingFind(slug, name);
+  if(e) {
+    e.prod = { ...e.prod, ...prod };   // a barcode change carries the product's whole list, so nothing is lost
+    e.rev++;
+  } else {
+    e = { slug, venue: session.client || slug, by: (_authUser && _authUser.email) || '', name,
+          intent: intent === 'patch' ? 'patch' : 'create', prod: { ...prod }, before: before || null, rev: 1, tries: 0, reason: '' };
+    pendingAll().items.push(e);
+  }
+  pendingStore();
+  await pendingSend(e);
+  return !pendingAll().items.includes(e) && !e.refused;
+}
+
+// Send one entry, or (no argument) everything that is waiting. One at a time: each send reads the venue,
+// changes its products and writes the whole venue back, so two at once would lose one of them.
+function pendingSend(only) {
+  const before = _pendingRun || Promise.resolve();
+  const run = before.then(async () => {
+    const list = only ? [only] : pendingAll().items.slice();
+    for(const e of list) if(pendingAll().items.includes(e) && !pendingOther(e)) await pendingSendOne(e);
+  }).catch(err => console.error('[AuditPro] r106 — sending the waiting changes failed:', err));
+  _pendingRun = run;
+  run.then(() => { if(_pendingRun === run) _pendingRun = null; });
+  return run;
+}
+// Made while another login was signed in: it is not this login's to send.
+function pendingOther(e) { return !!(e.by && _authUser && _authUser.email && e.by !== _authUser.email); }
+
+async function pendingSendOne(e) {
+  const rev = e.rev;
+  let out;
+  try { out = await sendProductChange(e.slug, e.prod, e.intent, e.tries > 0); }
+  catch(err) { console.warn('[AuditPro] r106 — product change error:', err); out = { result: 'retry', reason: 'error' }; }
+  e.tries++;
+  const items = pendingAll().items;
+  if(out.result === 'ok') {
+    if(e.rev !== rev) { e.intent = 'patch'; e.reason = ''; pendingStore(); return pendingSendOne(e); }   // changed while on its way
+    items.splice(items.indexOf(e), 1);
+    pendingStore();
+    toast('✓ ' + e.name + ' saved to ' + e.venue, true);
+    return;
+  }
+  if(out.result === 'retry') {
+    e.reason = out.reason; e.status = out.status || 0; e.renew = !!out.renew;
+    pendingStore();
+    toast('⚠ Not saved yet: ' + e.name + ' — kept on this phone');
+    return;
+  }
+  // Refused: it can never land as it stands.
+  e.refused = true;
+  items.splice(items.indexOf(e), 1);
+  pendingUndo(e);
+  pendingNote('Not saved: ' + e.name + '. ' + (out.result === 'clash' ? 'That name is already in ' + e.venue + '’s product list. Count the existing product instead.'
+    : out.result === 'missing' ? 'It is not in ' + e.venue + '’s product list any more.'
+    : 'Your login doesn’t have access to change this. Ask the owner.' + (e.intent === 'create' ? ' The product stays on this phone only.' : '')));
+  pendingStore();
+  toast('⚠ Not saved: ' + e.name + ' — see the message on screen');
+}
+
+// Put a refused pack size or barcode back. A new product stays: lines may already be counted against it.
+function pendingUndo(e) {
+  if(!e.before || e.slug !== session.clientId) return;
+  const p = PRODUCTS.find(x => (x.name||x.n||'').toLowerCase() === e.name.toLowerCase());
+  if(p) { Object.assign(p, JSON.parse(JSON.stringify(e.before))); saveToStorage(); }
+}
+const pendingBefore = p => JSON.parse(JSON.stringify({ caseSize: p.caseSize || null, caseBarcode: p.caseBarcode || '',
+                                                       barcode: p.barcode || '', barcodes: p.barcodes || [] }));
+
+// After a venue loads: what is still waiting is shown as this phone left it, then sent.
+function pendingReapply(slug) {
+  pendingAll().items.filter(e => e.slug === slug).forEach(e => {
+    const p = PRODUCTS.find(x => (x.name||x.n||'').toLowerCase() === e.name.toLowerCase());
+    if(!p) { if(e.intent === 'create') PRODUCTS.push({ ...e.prod, _userAdded: true }); return; }
+    ['caseSize', 'caseBarcode'].forEach(f => { if(e.prod[f]) p[f] = e.prod[f]; });
+    if(e.prod.barcodes) p.barcodes = unionBarcodes(p, e.prod);
+  });
+}
+
+// One read-change-write against the venue row. → { result: 'ok' | 'retry' | 'refused' | 'clash' | 'missing', reason, status }
+async function sendProductChange(slug, prod, intent, again) {
+  const failed = res => (res.reason === 'norows' || (res.reason === 'http' && res.status === 403))
+    ? { result: 'refused' } : { result: 'retry', reason: res.reason, status: res.status, renew: res.renew };
+  // Load current client data — r104 FIX 2: through the ONE door (the user's token)
     const res = await sbRequest('ap_clients?slug=eq.' + encodeURIComponent(slug) + '&select=data');
-    if(!res.ok) { toast('⚠ Not synced — ' + syncReasonText(res) + '; saved on this phone only'); return; }
+    if(!res.ok) return failed(res);
     const rows = res.rows;
-    if(!rows.length) { toast('⚠ Sync failed — no record for ' + slug); return; }
+    if(!rows.length) return { result: 'refused' };   // this login cannot see the venue
 
     const clientData = rows[0].data || {};
     if(!clientData.products) clientData.products = [];
@@ -1477,13 +1514,14 @@ async function pushProductToSupabase(prod, intent) {
     // moment of writing, which is why the check has to be repeated here and not left to
     // FIX 1(b): the phone's PRODUCTS list can be stale, and a stale list is precisely the
     // state in which a duplicate gets created.
-    const _isCreate = intent !== 'patch';
+    // r106 — a create sent before whose ANSWER was lost may be on the server already: the same vessel under
+    // the same name is that product, so the send carries on as an update of it.
+    const _isCreate = intent !== 'patch' && !(again && exists >= 0 && sameVessel(prod, clientData.products[exists]));
     if(_isCreate && exists >= 0) {
       const cur = clientData.products[exists];
       console.warn('[AuditPro] r89 — push REFUSED: "' + name + '" already exists in the '
         + 'catalogue. A create-intent push would have overwritten the stored row with '
         + 'this new product\'s fields.', { stored: cur, attempted: prod });
-      toast('⚠ Not saved — ' + name + ' already exists in the venue catalogue');
       alert('“' + name + '” is already in this venue’s catalogue, so it was NOT saved.\n\n' +
             'Saving it would have overwritten the existing product’s volume, vessel ' +
             'weight and density with this one’s — the stored product would keep its name ' +
@@ -1492,7 +1530,7 @@ async function pushProductToSupabase(prod, intent) {
             'reconnect to pull the current catalogue down.\n\n' +
             'If this really is a separate product, give it a name that distinguishes it ' +
             '(for example add the size) and save again.');
-      return false;
+      return { result: 'clash' };
     }
     if(!_isCreate && exists < 0) {
       // A patch that matches nothing must not become a creation. The old code pushed `prod`
@@ -1501,8 +1539,7 @@ async function pushProductToSupabase(prod, intent) {
       // reader and values everything counted against it at zero.
       console.warn('[AuditPro] r89 — patch REFUSED: no catalogue product named "' + name
         + '". Pushing would have created a stub row from a partial patch.', prod);
-      toast('⚠ ' + name + ' is not in the venue catalogue — nothing saved');
-      return false;
+      return { result: 'missing' };
     }
 
     if(exists >= 0) {
@@ -1554,15 +1591,11 @@ async function pushProductToSupabase(prod, intent) {
       body: JSON.stringify({ data: clientData })
     }, { write: true });
     if(patchRes.ok) {
-      toast('✓ Synced to ' + (session.client || slug), true);
+      return { result: 'ok' };
     } else {
       console.warn('[AuditPro] PATCH failed:', patchRes.reason, patchRes.status || '', writeFailDetail(patchRes));
-      toast('⚠ Not synced — ' + syncReasonText(patchRes) + '; saved on this phone only');
+      return failed(patchRes);
     }
-  } catch(e) {
-    console.warn('[AuditPro] pushProductToSupabase error:', e);
-    toast('⚠ Sync error — saved locally only');
-  }
 }
 
 // ─── VENUE SWITCHER ───────────────────────────────
@@ -1853,8 +1886,8 @@ function handleMobileDensityCustom() {
 // r79 — ONE density read shared by both vessel forms. The old inline
 // `parseFloat(el.value || '1.00')` put the || INSIDE parseFloat, operating on the
 // STRING, so a 'custom' selection became NaN → Math.round(NaN) wrote a literal "NaN"
-// into the full-weight input. prefix 'mb' (batch) has no density select at all, so a
-// null element still resolves to 1.00 exactly as before.
+// into the full-weight input. A missing
+// element still resolves to 1.00 exactly as before.
 function vesselDensity(prefix) {
   const sel = document.getElementById(prefix + '-density');
   if(!sel) return 1.0;
@@ -1876,7 +1909,7 @@ function guessServeVol(cat, unitVol) {
 // ─── VESSEL WEIGHT AUTO-CALC ─────────────────────
 // Called when tare or density changes → auto-fill full weight
 // ─── VESSEL WEIGHT HELPERS ───────────────────────
-// prefix = 'mp' (product) or 'mb' (batch)
+// prefix = 'mp' (product)
 function autoCalcVesselWeights(prefix) {
   const unitVol = parseFloat(document.getElementById(prefix+'-unitvol')?.value) || 0;
   const tareG   = parseFloat(document.getElementById(prefix+'-tareg')?.value)   || 0;
@@ -2090,7 +2123,7 @@ function saveMobileProduct() {
   const addBtn = document.getElementById('scan-add-btn');
   if(addBtn) { addBtn.textContent='Add to count'; addBtn.style.background=''; addBtn.style.color=''; addBtn.style.border=''; addBtn.onclick=addScannedItem; }
   document.getElementById('scan-result')?.classList.remove('visible');
-  toast('✓ ' + name + ' added', true);
+  toast(name + ' added on this phone · saving…');
   showScreen('screen-count');
   if(_newProdFromBarcode) {
     showScanResult(PRODUCTS[PRODUCTS.length-1]);
@@ -2098,66 +2131,6 @@ function saveMobileProduct() {
   }
 }
 
-// ─── MOBILE BATCH FORM ───────────────────────────
-let mbBatches = [];
-
-function addMobileIngRow(name='', qty='', unit='ml', cost='') {
-  const list = document.getElementById('mb-ing-list');
-  const div  = document.createElement('div');
-  div.className = 'mb-ing-row';
-  div.innerHTML = `
-    <input class="inp-m" type="text" placeholder="Ingredient" value="${name}" oninput="updateMobileBatchCalc()" style="flex:2;min-width:0;">
-    <input class="inp-m qty" type="number" placeholder="Qty" value="${qty}" oninput="updateMobileBatchCalc()" style="flex:1;min-width:0;">
-    <select class="inp-m" style="flex:1;min-width:0;padding:13px 8px;" onchange="updateMobileBatchCalc()">
-      ${['ml','cl','shots','oz','dashes'].map(u=>`<option${u===unit?' selected':''}>${u}</option>`).join('')}
-    </select>
-    <input class="inp-m qty" type="number" placeholder="$" value="${cost}" oninput="updateMobileBatchCalc()" style="flex:1;min-width:0;">
-    <button class="mb-ing-del" onclick="this.closest('.mb-ing-row').remove();updateMobileBatchCalc()">×</button>`;
-  list.appendChild(div);
-  updateMobileBatchCalc();
-}
-
-function updateMobileBatchCalc() {
-  const rows     = document.querySelectorAll('#mb-ing-list .mb-ing-row');
-  let total = 0;
-  rows.forEach(r => { total += parseFloat(r.querySelectorAll('input')[2]?.value||0)||0; });
-  const servings  = parseInt(document.getElementById('mb-servings').value)||1;
-  const sellPrice = parseFloat(document.getElementById('mb-sell').value)||0;
-  const per       = total/servings;
-  const pc        = sellPrice ? Math.round((per/sellPrice)*100) : null;
-  document.getElementById('mb-total').textContent = '$'+total.toFixed(2);
-  document.getElementById('mb-per').textContent   = '$'+per.toFixed(2);
-  document.getElementById('mb-pc').textContent    = pc!==null ? pc+'%' : '—';
-  document.getElementById('mb-pc').style.color    = pc && pc<32 ? 'var(--green)' : pc ? 'var(--amber)' : 'var(--text3)';
-}
-
-function saveMobileBatch() {
-  const name = document.getElementById('mb-name').value.trim();
-  if(!name){ toast('Batch name required'); return; }
-  const icon     = document.getElementById('mb-icon').value.trim()   || '🍹';
-  const servings = parseInt(document.getElementById('mb-servings').value)||1;
-  const sellPrice= parseFloat(document.getElementById('mb-sell').value)||0;
-  const unitVol  = parseFloat(document.getElementById('mb-unitvol').value)||0;
-  const tareG    = parseFloat(document.getElementById('mb-tareg').value)||0;
-  const desc     = document.getElementById('mb-desc').value.trim();
-  const rows     = document.querySelectorAll('#mb-ing-list .mb-ing-row');
-  const ingredients = [];
-  rows.forEach(r => {
-    const inputs = r.querySelectorAll('input');
-    const sel    = r.querySelector('select');
-    const n      = inputs[0].value.trim();
-    if(n) ingredients.push({n, qty:inputs[1].value, unit:sel.value, cost:parseFloat(inputs[2].value)||0});
-  });
-  mbBatches.push({id:Date.now(), name, icon, desc, servings, sellPrice, unitVol, tareG, density:1.00, ingredients});
-  // Reset
-  ['mb-name','mb-icon','mb-servings','mb-sell','mb-unitvol','mb-tareg','mb-desc'].forEach(id=>{
-    const el=document.getElementById(id); if(el) el.value='';
-  });
-  document.getElementById('mb-ing-list').innerHTML='';
-  updateMobileBatchCalc();
-  toast('✓ ' + name + ' saved', true);
-  goBack('screen-areas');
-}
 let barcodeBuffer = '';
 let barcodeTimer  = null;
 let scanActive    = false;
@@ -2675,12 +2648,13 @@ async function savePackSize(product, cs) {
   const n = validPackSize(cs);
   if(!product || n === null) return;
   const name = product.n || product.name || '';
+  const before = pendingBefore(product);
   product.caseSize = n;
   saveToStorage();
   if(!name) { toast('⚠ Pack size kept on this phone only — that product has no name'); return; }
   // r89 FIX 1(d) — 'patch': the product came from the catalogue list the user picked
   // from, and this is a one-field update to it. The merge path is exactly right here.
-  await pushProductToSupabase({ n: name, name: name, caseSize: n }, 'patch');
+  await pushProductToSupabase({ n: name, name: name, caseSize: n }, 'patch', before);
 }
 
 // Union two+ products' barcode lists into a deduped, normalised array (primary first).
@@ -2856,6 +2830,7 @@ async function linkBarcodeToProduct(idx) {
   if(owner) { toast('⚠ ' + code + ' already belongs to ' + (owner.name || owner.n)); return; }
 
   let patch;
+  const before = pendingBefore(prod);
   if(kind === 'case') {
     // A case barcode with no case size is worse than no link: r74 warns on every future
     // scan, and countToUnits'/desktop's `caseSize || 12` fallback would inflate a line 12×.
@@ -2891,7 +2866,7 @@ async function linkBarcodeToProduct(idx) {
   // r89 FIX 1(d) — 'patch': prod is PRODUCTS[idx], a product the user picked off the
   // list to link a code to. A barcode/pack-size patch on a known product still works
   // exactly as before — that intent is the whole reason the two are distinguished.
-  await pushProductToSupabase(patch, 'patch');
+  await pushProductToSupabase(patch, 'patch', before);
 
   // Prove it resolved: re-run the code through the ORIGINAL resolver, not the fast/handoff
   // wrapper — this is a confirmation of the link, not a real scan, and fast mode would
@@ -4107,6 +4082,7 @@ function authSignedIn(s) {
   if (switched) { if (session.clientId) saveToStorage(); location.reload(); return; }
   // The same login (or the first): load what is missing, and nothing else.
   if (_venueListState.status !== 'ok') loadVenuesFromSupabase();
+  if (pendingAll().items.length) pendingSend();
   if (session.clientId && _venueLoad.status !== 'ok' && _venueLoad.status !== 'loading') loadProductsFromSupabase();
 }
 
@@ -4277,6 +4253,7 @@ function netReconnected() {
   if (_authSignedOut === null && !_authLibMissing) { authBoot(); return; }
   if (authIsSignedOut()) return;
   if (_venueListState.status !== 'ok') loadVenuesFromSupabase();
+  if (pendingAll().items.length) pendingSend();
   if (session.clientId && (_venueLoad.status === 'failed' || _venueLoad.status === 'notvisible')) loadProductsFromSupabase();
 }
 
@@ -4307,11 +4284,20 @@ function statusBannerItems(host) {
     out.push({ tone: 'amber', title: 'Offline',
       body: 'Counting works and is saved on this phone. Sync when you have signal.' });
   }
+  // r106 — product changes that are not on the server (see PRODUCT CHANGES WAITING TO BE SAVED).
+  const wait = pendingAll().items.filter(e => e.reason || pendingOther(e));
+  if (wait.length) {
+    out.push({ tone: 'red', title: wait.length === 1 ? 'A product change is not saved yet' : wait.length + ' product changes are not saved yet',
+      body: wait.map(e => 'Not saved yet: ' + e.name + ' (' + e.venue + '). ' + pendingReasonText(e)).join(' '),
+      action: authIsSignedOut() ? null : { label: 'Retry', on: 'pendingSend()' } });
+  }
+  pendingAll().notes.forEach((n, i, all) => out.push({ tone: 'red', title: 'Not saved', body: n.text,
+    action: i === all.length - 1 ? { label: 'Dismiss', on: 'pendingDismissNotes()' } : null }));
   if (host === 'status-banner-connect' && !authIsSignedOut()) {
     const v = _venueListState;
     if (v.status === 'none') {
       out.push({ tone: 'amber', title: 'Signed in but no venues assigned',
-        body: who + ' can see no venues. Ask the owner to give this login a venue.' });
+        body: 'You’re signed in, but no venue is assigned to this login. Ask the owner.' });
     } else if (v.status === 'failed' && !(v.reason === 'unreachable' && _netOffline)) {
       out.push({ tone: 'red', title: 'Venues could not be loaded',
         body: 'The venue list did not load: ' + stateReason(v) + '.', action: { label: 'Retry', on: 'loadVenuesFromSupabase()' } });
@@ -4335,6 +4321,12 @@ function statusBannerItems(host) {
     }
   }
   return out;
+}
+function pendingReasonText(e) {
+  if (pendingOther(e)) return 'It was made while ' + e.by + ' was signed in. Sign in as ' + e.by + ' to send it.';
+  if (e.reason === 'unreachable') return 'No connection. It is kept on this phone and sent again when you have signal, or press Retry.';
+  if (e.reason === 'signedout')   return 'You were signed out. It is kept on this phone and sent once you sign in.';
+  return 'The database returned an error (' + (e.status || e.reason) + '). It is kept on this phone. Press Retry.';
 }
 function statusBannerHTML(items) {
   const TONE = {

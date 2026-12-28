@@ -1151,7 +1151,7 @@
         <button class="var-filter" onclick="setVarFilter('alert',this)">⚠ Variance alerts</button>
         <button class="var-filter" onclick="setVarFilter('dead',this)">💤 Dead / slow stock</button>
         <button class="var-filter" onclick="setVarFilter('gp',this)">📉 GP below target</button>
-        <button onclick="purgeGhostPurchases();renderVarTable();showPersistToast('✓ Ghost purchases cleared');" style="margin-left:8px;padding:4px 10px;font-size:11px;border-radius:6px;background:rgba(240,80,80,0.12);border:1px solid rgba(240,80,80,0.25);color:var(--red);cursor:pointer;font-family:var(--font-ui);">🗑 Clear ghosts</button>
+        <button onclick="clearGhostPurchasesNow()" style="margin-left:8px;padding:4px 10px;font-size:11px;border-radius:6px;background:rgba(240,80,80,0.12);border:1px solid rgba(240,80,80,0.25);color:var(--red);cursor:pointer;font-family:var(--font-ui);">🗑 Clear ghosts</button>
         <div style="margin-left:auto;display:flex;gap:8px;align-items:center;">
           <button class="btn btn-secondary" style="font-size:12px;padding:6px 12px;" onclick="downloadVariancePDF()">⬇ Variances PDF</button>
           <span style="font-size:12px;color:var(--text3);">Sort by:</span>
@@ -1236,14 +1236,14 @@
       <div id="prod-view-batches" style="display:none;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
           <p style="font-size:13px;color:var(--text2);">Define cocktail batches — each batch deducts ingredients from stock automatically during stocktake.</p>
-          <button class="btn btn-primary" onclick="openModal('newBatchModal')">+ Create batch</button>
+          <button class="btn btn-primary batch-edit" onclick="openNewBatch()">+ Create batch</button>
         </div>
         <div id="batches-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;"></div>
         <div id="batches-empty" style="display:none;text-align:center;padding:50px 20px;color:var(--text3);">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="width:40px;height:40px;margin-bottom:12px;opacity:0.4;"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2v-4M9 21H5a2 2 0 01-2-2v-4m0 0h18"/></svg>
           <p style="font-size:14px;font-weight:600;color:var(--text2);">No batches yet</p>
           <p style="font-size:13px;margin-top:4px;">Create your first cocktail batch to start tracking ingredient usage.</p>
-          <button class="btn btn-primary" style="margin-top:16px;" onclick="openModal('newBatchModal')">+ Create first batch</button>
+          <button class="btn btn-primary batch-edit" style="margin-top:16px;" onclick="openNewBatch()">+ Create first batch</button>
         </div>
       </div>
     </div>
@@ -2167,7 +2167,7 @@
 
 <div class="modal-overlay" id="newBatchModal">
   <div class="modal" style="width:600px;max-height:90vh;overflow-y:auto;">
-    <div class="modal-title">Create cocktail batch</div>
+    <div class="modal-title" id="batch-modal-title">Create cocktail batch</div>
 
     <!-- Identity -->
     <div class="form-row">
@@ -2501,6 +2501,7 @@
           <input type="number" id="pf-density-custom" placeholder="e.g. 0.98" step="0.001" min="0.5" max="2"
             style="display:none;margin-top:6px;width:100%;background:var(--bg3);border:1px solid var(--border2);border-radius:8px;padding:7px 10px;color:var(--text);font-family:var(--font-mono);font-size:13px;outline:none;"
             oninput="autoCalcDesktopVessel()">
+          <div id="pf-density-note" style="display:none;font-size:11px;color:var(--text3);margin-top:6px;">Set on the shared product list — ask the owner to change it</div>
         </div>
       </div>
       <div style="font-size:11px;color:var(--text3);margin-top:8px;">Weigh an empty bottle/keg to get the tare. Leave blank to set on site during first audit.</div>
@@ -2665,40 +2666,55 @@ function productForOtherVenue(prod) {
   };
 }
 
-function addToMasterCatalogue(prod) {
-  const existing = getMasterProduct(prod.n || prod.name);
-  // toSave is the object actually written to the DB. For an existing row this is the
-  // merged master row itself (full, protected) — NOT the partial `prod` — because the
-  // upsert replaces the whole `data` JSONB; writing the raw partial would wipe fields.
-  let toSave;
-  if(existing) {
-    // r107 — a blank sub-category never wipes a stored one (the r43 barcode rule), unless the category
-    // itself changed, when the old sub-category no longer fits. Every invoice import used to blank it.
-    const subcat = prod.subcat || (prod.cat === existing.cat ? existing.subcat : '') || '';
-    Object.assign(existing, { cat: prod.cat, subcat, unitVol: prod.unitVol, serveVol: prod.serveVol, tareG: prod.tareG, density: prod.density });
-    // r43 — never wipe a real master barcode with a blank/missing one. The invoice
-    // master-write loop passes barcode:'' for every line, which previously erased the
-    // catalogue barcode on every import. r44 — UNION the two barcode lists so adding a
-    // variant never drops existing codes; keep the existing primary string if it has one.
-    const mergedBarcodes = unionBarcodes(existing, prod);
-    if(mergedBarcodes.length) {
-      existing.barcodes = mergedBarcodes;
-      existing.barcode  = existing.barcode || mergedBarcodes[0];
-    }
-    toSave = approvedProductFields(existing);   // r107 — a row loaded with old extra fields sheds them
-  } else {
-    toSave = approvedProductFields(prod);       // r107 — was the whole product, prices and supplier included
-    masterProducts.push(toSave);
+// r108 — the row this save would leave in the master list. Pure: it changes nothing.
+function masterRowAfter(existing, prod) {
+  if(!existing) return approvedProductFields(prod);   // r107 — was the whole product, prices and supplier included
+  // r107 — a blank sub-category never wipes a stored one (the r43 barcode rule), unless the category
+  // itself changed, when the old sub-category no longer fits. Every invoice import used to blank it.
+  const subcat = prod.subcat || (prod.cat === existing.cat ? existing.subcat : '') || '';
+  const next = Object.assign({}, existing, { cat: prod.cat, subcat, unitVol: prod.unitVol, serveVol: prod.serveVol, tareG: prod.tareG, density: prod.density });
+  // r43 — never wipe a real master barcode with a blank/missing one. The invoice
+  // master-write loop passes barcode:'' for every line, which previously erased the
+  // catalogue barcode on every import. r44 — UNION the two barcode lists so adding a
+  // variant never drops existing codes; keep the existing primary string if it has one.
+  const mergedBarcodes = unionBarcodes(existing, prod);
+  if(mergedBarcodes.length) {
+    next.barcodes = mergedBarcodes;
+    next.barcode  = existing.barcode || mergedBarcodes[0];
   }
-  if(!DB._ready) return;
-  const slug = masterSlug(prod.n||prod.name||'');
-  // r102 — through the ONE Supabase door (DB.upsertResult → sbFetch → sbHeaders), so it carries the
-  // signed-in login's token like every other request; it had its own header block with the
-  // publishable key as the bearer. Same upsert (on_conflict=slug, merge-duplicates). Still
-  // fire-and-forget, and a failure is still only a console warning, exactly as before —
-  // auth-design.md §6 note 3 (an auditor's master write is refused under B5) is a separate, open item.
-  DB.upsertResult('ap_master_products', { slug, data: toSave }).then(res => {
+  return approvedProductFields(next);   // r107 — a row loaded with old extra fields sheds them
+}
+// Would that change anything? 700 and '700' are the same value, and so are blank, 0 and missing.
+function masterRowDiffers(existing, next) {
+  if(!existing) return true;
+  const v = x => (x == null || x === '' || Number(x) === 0 || (Array.isArray(x) && !x.length)) ? ''
+               : typeof x === 'object' ? JSON.stringify(x) : String(Number.isNaN(Number(x)) ? x : Number(x));
+  return MASTER_FIELDS.some(f => v(existing[f]) !== v(next[f]));
+}
+
+// Only the OWNER can change the shared list (B5.3). For a login known not to be the owner nothing is sent
+// and the list in memory is left as stored; if the save would have changed it, the user is told.
+// The upsert replaces the whole `data` JSONB, so what is sent is always the full merged row.
+function addToMasterCatalogue(prod) {
+  const name     = prod.n || prod.name || '';
+  const existing = getMasterProduct(name);
+  const toSave   = masterRowAfter(existing, prod);
+  if(_isOwner === false) {
+    if(_saveAction && masterRowDiffers(existing, toSave)) _saveAction.masterNote = true;
+    return;
+  }
+  if(existing) Object.assign(existing, toSave); else masterProducts.push(toSave);
+  dbSaveMasterRow(masterSlug(name), toSave);
+}
+async function dbSaveMasterRow(slug, row) {
+  const t = saveBegin('master:' + slug, '“' + (row.n || row.name || slug) + '” on the shared product list', '', () => {
+    const p = masterProducts.find(x => masterSlug(x.n || x.name || '') === slug);
+    return p ? dbSaveMasterRow(slug, approvedProductFields(p)) : null;
+  });
+  return saveSend(t, async () => {
+    const res = await DB.upsertResult('ap_master_products', { slug: slug, data: row });
     if(!res.ok) console.warn('Master catalogue save status:', res.reason, res.status || '');
+    return res;
   });
 }
 
@@ -2741,7 +2757,7 @@ function selectClientOnly(id) {
   activeClient = clients.find(c=>String(c.id)===String(id));
   if(!activeClient) return;
   // Purge any ghost session purchases for this client on selection
-  purgeGhostPurchases();
+  saveAndReport('Clearing ghost purchases', () => purgeGhostPurchases());
   document.getElementById('sw-dot').style.background = activeClient.color;
   document.getElementById('sw-dot').textContent = activeClient.initials;
   document.getElementById('sw-name').textContent = activeClient.name;
@@ -2872,6 +2888,27 @@ function openDeleteVenueModal(c) {
   setTimeout(() => { try { input.focus(); } catch(e) {} }, 0);
 }
 
+// Take a venue off the screen: it was deleted, or (r108) this login can no longer see it.
+function removeVenueFromScreen(c) {
+  const id = c.id;
+  clients = clients.filter(x => String(x.id) !== String(id));
+  if (activeClient && String(activeClient.id) === String(id)) {
+    // Its pages would otherwise keep showing a venue that no longer exists.
+    activeClient   = null;
+    viewedPeriodId = null;
+    document.getElementById('client-nav').style.display     = 'none';
+    document.getElementById('client-context').style.display = 'none';
+    document.getElementById('sw-dot').style.background = '#444';
+    document.getElementById('sw-dot').textContent      = '—';
+    document.getElementById('sw-name').textContent     = 'Select a client';
+    document.getElementById('sw-role').textContent     = 'No client selected';
+    navigate('overview');
+  } else {
+    renderOverview();
+  }
+  renderDropdown();
+}
+
 // The delete itself. TRUE only when the server echoed the venue's row back as deleted.
 async function confirmDeleteVenue(id, typed) {
   const c = clients.find(x => String(x.id) === String(id));
@@ -2891,22 +2928,7 @@ async function confirmDeleteVenue(id, typed) {
     alert('VENUE NOT DELETED\n\n' + name + ' is still there: ' + writeFailReasonText(res) + '.');
     return false;
   }
-  clients = clients.filter(x => String(x.id) !== String(id));
-  if (activeClient && String(activeClient.id) === String(id)) {
-    // Its pages would otherwise keep showing a venue that no longer exists.
-    activeClient   = null;
-    viewedPeriodId = null;
-    document.getElementById('client-nav').style.display     = 'none';
-    document.getElementById('client-context').style.display = 'none';
-    document.getElementById('sw-dot').style.background = '#444';
-    document.getElementById('sw-dot').textContent      = '—';
-    document.getElementById('sw-name').textContent     = 'Select a client';
-    document.getElementById('sw-role').textContent     = 'No client selected';
-    navigate('overview');
-  } else {
-    renderOverview();
-  }
-  renderDropdown();
+  removeVenueFromScreen(c);
   showPersistToast('✓ Venue deleted — ' + name);
   console.log('[AuditPro] r103 — venue deleted:', slug);
   return true;
@@ -2928,6 +2950,13 @@ function renderDropdown() {
       <div style="flex:1;"><div class="cdi-name">${c.name}</div><div class="cdi-city">${c.city}</div></div>
       <div style="width:8px;height:8px;border-radius:50%;background:${c.varStatus==='alert'?'var(--red)':c.varStatus==='warn'?'var(--amber)':'var(--green)'};flex-shrink:0;"></div>
     </div>`).join('');
+}
+
+// r108 — a login that works at no venue used to see an empty screen and no reason for it.
+function noVenuesNoticeHTML() {
+  if (!_loadedOk || dbIsDown() || authIsSignedOut() || clients.length || _isOwner !== false) return '';
+  return '<div style="grid-column:1/-1;background:rgba(240,192,64,0.08);border:1px solid rgba(240,192,64,0.35);border-radius:10px;'
+    + 'padding:16px;font-size:14px;color:var(--text);">' + NO_VENUES_TEXT + '</div>';
 }
 
 function renderOverview() {
@@ -2963,7 +2992,7 @@ function renderOverview() {
   document.getElementById('ov-audits-month').textContent= auditsMonth;
   // r98 FIX 3 — same rule on the overview: an empty grid during an outage reads as
   // "you have no venues", which is the single most alarming way to be wrong.
-  document.getElementById('overview-grid').innerHTML = dbDownNoticeHTML(true) + clients.map(c=>`
+  document.getElementById('overview-grid').innerHTML = dbDownNoticeHTML(true) + noVenuesNoticeHTML() + clients.map(c=>`
     <div class="overview-card" style="position:relative;">
       <div onclick="selectClient(${c.id})" style="padding:18px 20px;display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--border);cursor:pointer;">
         <div style="width:44px;height:44px;border-radius:10px;background:${c.color};display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;color:#0d0f12;flex-shrink:0;">${c.initials}</div>
@@ -3692,10 +3721,9 @@ function saveSupplier() {
     notes:   document.getElementById('sup-notes')?.value.trim()||'',
   };
   if(existing>=0) c.suppliers[existing]=sup; else c.suppliers.push(sup);
-  dbSaveProducts(c);
+  saveAndReport('Supplier “' + name + '”', () => dbSaveClient(c), () => showPersistToast(`✓ Supplier "${name}" saved`));
   closeModal('addSupplierModal');
   renderSupplierList('');
-  showPersistToast(`✓ Supplier "${name}" saved`);
 }
 
 // ─── RECHECK MODAL ────────────────────────────────
@@ -5493,9 +5521,11 @@ async function exportReportPDF() {
       }
     }
     pdf.save(filename);
-    saveReportRecord(meta, filename);
-    if (statusEl) statusEl.textContent = '✓ PDF exported & report record saved';
+    if (statusEl) statusEl.textContent = '✓ PDF exported. Saving the report record…';
     showPersistToast('✓ PDF exported');
+    saveAndReport('The report record for ' + meta.period, () => saveReportRecord(meta, filename),
+      () => { if (statusEl) statusEl.textContent = '✓ PDF exported & report record saved'; },
+      () => { if (statusEl) statusEl.textContent = '✓ PDF exported. Its report record is NOT saved: see the message at the top.'; });
   } catch (e) {
     console.error('PDF export error:', e);
     alert('PDF export failed: ' + e.message);
@@ -5678,11 +5708,27 @@ function deleteSavedReport(idx) {
     }
   });
   renderSavedReportsTable();
-  dbSaveClient(c);
+  saveAndReport('Removing the report record for ' + (rec.period || rec.date || '?'), () => dbSaveClient(c), () => showPersistToast('✓ Report record removed'));
 }
 
 // ─── CLIENT INFO ─────────────────────────────────
 let ciEditing = false;
+// r108 — Save used to send NOTHING: Edit wrote each field straight into the venue in memory, and Save only
+// redrew the page. Edits now go to a copy; Save stores it. The copy survives a look at another page.
+let _ciDraft = null;   // { slug, info }
+function clientInfoDirty() {
+  if (!_ciDraft) return false;
+  const c = clients.find(x => clientSlug(x) === _ciDraft.slug);
+  return !!c && JSON.stringify(c.info) !== JSON.stringify(_ciDraft.info);
+}
+function saveClientInfo() {
+  const c = activeClient; if(!c || !_ciDraft || _ciDraft.slug !== clientSlug(c)) return;
+  if (refuseWriteBackendDown('Client info')) return;   // the page stays in edit mode, with what was typed
+  c.info = _ciDraft.info;
+  _ciDraft = null;
+  saveAndReport('Client info for ' + (c.name || 'this venue'), () => dbSaveClient(c), () => showPersistToast('✓ Client info saved'));
+  renderClientInfo();
+}
 
 function renderClientInfo() {
   const c = activeClient; if(!c) return;
@@ -5702,6 +5748,7 @@ function renderClientInfo() {
   }
   const info = c.info;
   ciEditing = false;
+  if (clientInfoDirty() && _ciDraft.slug === clientSlug(c)) { toggleClientInfoEdit(); return; }
   document.getElementById('ci-edit-btn').textContent = 'Edit';
 
   const sections = [
@@ -5775,12 +5822,16 @@ function renderClientInfo() {
 
 function toggleClientInfoEdit() {
   const c = activeClient; if(!c||!c.info) return;
-  ciEditing = !ciEditing;
-  document.getElementById('ci-edit-btn').textContent = ciEditing ? 'Save' : 'Edit';
-  if(!ciEditing){ renderClientInfo(); return; }
+  if(ciEditing){ saveClientInfo(); return; }
+  if(!_ciDraft || _ciDraft.slug !== clientSlug(c)) {
+    if(clientInfoDirty() && !confirm('Client info for another venue has changes that are not saved. Discard them?')) return;
+    _ciDraft = { slug: clientSlug(c), info: JSON.parse(JSON.stringify(c.info)) };
+  }
+  ciEditing = true;
+  document.getElementById('ci-edit-btn').textContent = 'Save';
 
   // Replace fields with inputs
-  const info = c.info;
+  const info = _ciDraft.info;
   const sections = [
     { id:0, fields: info.site },
     { id:2, fields: info.storage },
@@ -5794,9 +5845,9 @@ function toggleClientInfoEdit() {
       content: info.contacts.map((ct,i)=>`
         <div class="ci-field" style="flex-direction:column;align-items:flex-start;gap:6px;">
           <span class="ci-label">${ct.label}</span>
-          <input class="ci-input plain" placeholder="Name" value="${ct.name}" onchange="activeClient.info.contacts[${i}].name=this.value">
-          <input class="ci-input" placeholder="Phone" value="${ct.phone}" onchange="activeClient.info.contacts[${i}].phone=this.value">
-          <input class="ci-input plain" placeholder="Email" value="${ct.email||''}" onchange="activeClient.info.contacts[${i}].email=this.value">
+          <input class="ci-input plain" placeholder="Name" value="${ct.name}" onchange="_ciDraft.info.contacts[${i}].name=this.value">
+          <input class="ci-input" placeholder="Phone" value="${ct.phone}" onchange="_ciDraft.info.contacts[${i}].phone=this.value">
+          <input class="ci-input plain" placeholder="Email" value="${ct.email||''}" onchange="_ciDraft.info.contacts[${i}].email=this.value">
         </div>`).join('')
     },
     {
@@ -5804,7 +5855,7 @@ function toggleClientInfoEdit() {
       content: info.site.map((f,i)=>`
         <div class="ci-field">
           <span class="ci-label">${f.label}</span>
-          <input class="ci-input ${f.sensitive?'':'plain'}" value="${f.value}" onchange="activeClient.info.site[${i}].value=this.value">
+          <input class="ci-input ${f.sensitive?'':'plain'}" value="${f.value}" onchange="_ciDraft.info.site[${i}].value=this.value">
         </div>`).join('')
     },
     {
@@ -5812,7 +5863,7 @@ function toggleClientInfoEdit() {
       content: info.storage.map((f,i)=>`
         <div class="ci-field">
           <span class="ci-label">${f.label}</span>
-          <input class="ci-input plain" value="${f.value}" onchange="activeClient.info.storage[${i}].value=this.value">
+          <input class="ci-input plain" value="${f.value}" onchange="_ciDraft.info.storage[${i}].value=this.value">
         </div>`).join('')
     },
     {
@@ -5820,7 +5871,7 @@ function toggleClientInfoEdit() {
       content: info.audit.map((f,i)=>`
         <div class="ci-field">
           <span class="ci-label">${f.label}</span>
-          <input class="ci-input plain" value="${f.value}" onchange="activeClient.info.audit[${i}].value=this.value">
+          <input class="ci-input plain" value="${f.value}" onchange="_ciDraft.info.audit[${i}].value=this.value">
         </div>`).join('')
     },
   ];
@@ -5836,9 +5887,10 @@ function toggleClientInfoEdit() {
 
   // Notes editable
   const notesEl = document.getElementById('ci-notes-display');
+  notesEl.value = info.notes || '';
   notesEl.readOnly = false;
   notesEl.style.color = 'var(--text)';
-  notesEl.oninput = () => { activeClient.info.notes = notesEl.value; };
+  notesEl.oninput = () => { _ciDraft.info.notes = notesEl.value; };
 }
 
 function openModal(id){ const el=document.getElementById(id); if(el) el.classList.add('open'); }
@@ -5915,7 +5967,8 @@ function deleteProduct(idx) {
   const p = c.products[idx]; if(!p) return;
   if(!confirm(`Delete "${p.n||p.name}"? This cannot be undone.`)) return;
   c.products.splice(idx, 1);
-  dbSaveProducts(c);
+  const name = p.n||p.name;
+  saveAndReport('Deleting “' + name + '”', () => dbSaveClient(c), () => showPersistToast('✓ ' + name + ' deleted'));
   renderProducts(c);
 }
 
@@ -5968,6 +6021,7 @@ function openNewProductModal() {
   snapshotCaseFields();     // r73 — baseline is the cleared fields; typing marks them touched
   pfMarkNoCost();           // r97 — hide the free-product hint on a blank form
   updateProdPreview();      // hides the empty live preview
+  applyDensityLock();
   openModal('newProductModal');
 }
 
@@ -6022,6 +6076,7 @@ function editProduct(idx) {
   document.getElementById('pf-subcat').value         = p.subcat || '';
   renderProdServes(p.serves || []);
   updateProdPreview();
+  applyDensityLock();
   openModal('newProductModal');
 }
 
@@ -6080,7 +6135,8 @@ function updateProdSubcats(autoSetDensity = true) {
   const opts   = PROD_SUBCATS[cat] || ['Other'];
   subSel.innerHTML = opts.map(s=>`<option value="${s}">${s}</option>`).join('');
   // Auto-set density only for new products (not when editing existing)
-  if(autoSetDensity) {
+  // (r108: and never for a stored product whose density this login can't change)
+  if(autoSetDensity && !(densityLocked() && prodEditIdx >= 0)) {
     const densitySel = document.getElementById('pf-density');
     if(cat === 'Spirits')         densitySel.value = '0.9467';
     else if(cat === 'Wine')       densitySel.value = '0.9805';
@@ -6109,6 +6165,23 @@ function handleDensityCustom() {
   } else {
     customInput.style.display = 'none';
   }
+}
+
+// r108 — density belongs to the shared product list, which only the owner can change, and the master's value
+// replaces the venue's at every load. So for anyone not confirmed as the owner the field is read-only: an
+// auditor's edit used to look saved, then vanish on the next reload.
+function densityLocked() { return _isOwner !== true; }
+function applyDensityLock() {
+  const locked = densityLocked();
+  ['pf-density', 'pf-density-custom'].forEach(id => { const el = document.getElementById(id); if(el) el.disabled = locked; });
+  const note = document.getElementById('pf-density-note');
+  if(note) note.style.display = locked ? 'block' : 'none';
+}
+// The density to store: the form's for the owner; otherwise the stored one, the master's, or the category default.
+function densityToSave(prev, name) {
+  if(!densityLocked()) return getDensityValue();
+  const keep = prev && prev.density != null && prev.density !== '' ? prev.density : (getMasterProduct(name) || {}).density;
+  return keep != null && keep !== '' ? keep : getDensityValue();
 }
 
 function getDensityValue() {
@@ -6395,7 +6468,7 @@ async function saveProduct() {
     serves,
     tareG:        parseFloat(document.getElementById('pf-tareg').value) || 0,
     fullG:        parseFloat(document.getElementById('pf-fullg').value) || 0,
-    density:      getDensityValue(),
+    density:      densityToSave(prevProd, name),
     costPrice,
     costPriceExGST: costPrice / 1.15,
     sellPrice,
@@ -6425,6 +6498,9 @@ async function saveProduct() {
   }
 
   if(!c.products) c.products = [];
+  const editing = prodEditIdx >= 0;
+  saveAndReport('“' + name + '”', a => {
+  a.venue = c.name || 'this venue';
   if(prodEditIdx >= 0) {
     const prev = c.products[prodEditIdx];
     if(prev.costHistory && costPrice !== prev.costPrice) {
@@ -6456,7 +6532,7 @@ async function saveProduct() {
         const op = otherClient.products[otherIdx];
         const mergedBarcodes = unionBarcodes(op, prod);
         if(mergedBarcodes.length) { op.barcodes = mergedBarcodes; op.barcode = op.barcode || mergedBarcodes[0]; }
-        await dbSaveProducts(otherClient);
+        dbSaveClient(otherClient);
       }
     }
   } else {
@@ -6468,27 +6544,17 @@ async function saveProduct() {
       if(!(otherClient.products||[]).find(p => (p.n||p.name||'') === (prod.n||prod.name||''))) {
         if(!otherClient.products) otherClient.products = [];
         otherClient.products.push(productForOtherVenue(prod));   // r107 — was { ...prod }: cost, supplier and all
-        await dbSaveProducts(otherClient);
+        dbSaveClient(otherClient);
       }
     }
   }
 
+  dbSaveClient(c);
+  }, () => {
+    showPersistToast('✓ ' + name + ' ' + (editing ? 'updated' : 'added'));   // r108: once every save above has landed
+  });
   closeModal('newProductModal');
   renderProducts(c);
-  // Persist to DB
-  dbSaveProducts(c);
-  // Show confirmation
-  const action = prodEditIdx >= 0 ? 'updated' : 'added';
-  setTimeout(() => {
-    const wrap = document.getElementById('prod-grouped');
-    if(wrap) {
-      const flash = document.createElement('div');
-      flash.style.cssText = 'position:fixed;bottom:24px;right:24px;background:var(--bg3);border:1px solid rgba(91,227,180,0.3);border-radius:10px;padding:12px 18px;font-size:13px;font-weight:600;color:var(--green);z-index:999;animation:fadeIn 0.2s;';
-      flash.textContent = '✓ ' + name + ' ' + action;
-      document.body.appendChild(flash);
-      setTimeout(()=>flash.remove(), 2500);
-    }
-  }, 100);
 }
 
 // Products that need tare weight for scale counting but don't have it set
@@ -7208,17 +7274,17 @@ function saveBulkCostPrices() {
 
   // The same single persistence call saveProduct and deleteProduct use: one PATCH of this
   // client's row. No master write and no cross-venue write — see the scope note above.
-  dbSaveProducts(c);
+  const _parts = [];
+  if (written.length) _parts.push(written.length + ' cost price' + (written.length !== 1 ? 's' : '') + ' saved');
+  if (flagged.length) _parts.push(flagged.length + ' marked free');
+  saveAndReport(written.length ? written.length + ' cost price' + (written.length !== 1 ? 's' : '') : 'The “free product” ticks',
+    () => dbSaveClient(c), () => showPersistToast('✓ ' + _parts.join(' · ')));
   written.forEach(n => { delete _bpDraft[n]; });
   flagged.forEach(n => { delete _bpFree[n]; });
   if (written.length) console.log('[AuditPro] r96 — bulk cost pricing wrote ' + written.length + ' price(s):', written.join(', '));
   if (flagged.length) console.log('[AuditPro] r97 — free-product flag changed on ' + flagged.length + ' product(s):', flagged.join(', '));
   closeModal('bulkPriceModal');
   renderProducts(c, (document.getElementById('prod-search') || {}).value || '');
-  const _parts = [];
-  if (written.length) _parts.push(written.length + ' cost price' + (written.length !== 1 ? 's' : '') + ' saved');
-  if (flagged.length) _parts.push(flagged.length + ' marked free');
-  showPersistToast('✓ ' + _parts.join(' · '));
 }
 
 
@@ -7454,6 +7520,17 @@ function calcBatchCost(b) {
 function renderBatches() {
   const grid = document.getElementById('batches-grid');
   const empty = document.getElementById('batches-empty');
+  // r108 — batches are the owner's (B5.2): nobody else is offered a button that could only be refused, and a
+  // list that did not load is never shown as "No batches yet".
+  const canEdit = _isOwner === true && _batchesLoaded;
+  document.querySelectorAll('.batch-edit').forEach(b => { b.style.display = canEdit ? '' : 'none'; });
+  const why = _isOwner !== true ? 'Only the owner can see and change cocktail batches.'
+            : !_batchesLoaded ? 'The cocktail batches could not be loaded, so they can’t be changed yet.' : '';
+  if(why) {
+    grid.innerHTML = '<div style="grid-column:1/-1;font-size:13px;color:var(--text3);padding:16px 2px;">' + why + '</div>';
+    empty.style.display = 'none';
+    return;
+  }
   if(!batches.length){ grid.innerHTML=''; empty.style.display='block'; return; }
   empty.style.display='none';
   grid.innerHTML = batches.map(b=>{
@@ -7602,7 +7679,28 @@ function updateBatchScalePreview() {
   }
 }
 
+let _editingBatchId = null;   // r108 — the batch being edited stays in the list until Save replaces it
+
+function batchesNotLoadedText(what) {
+  return 'NOT SAVED\n\n' + what + ' can’t be saved, because the stored batches could not be loaded. Saving now would '
+    + 'replace them all.\n\nPress Retry in the message at the top, then try again.';
+}
+// TRUE = refused, nothing changed.
+function refuseBatchChange() {
+  if(refuseWriteBackendDown('This cocktail batch')) return true;
+  if(_isOwner !== true) { alert('Not saved: only the owner can change cocktail batches.'); return true; }
+  if(!_batchesLoaded)   { alert(batchesNotLoadedText('This cocktail batch')); return true; }
+  return false;
+}
+function openNewBatch() {
+  if(refuseBatchChange()) return;
+  resetBatchModal();
+  openModal('newBatchModal');
+}
+
 function resetBatchModal() {
+  _editingBatchId = null;
+  document.getElementById('batch-modal-title').textContent = 'Create cocktail batch';
   document.getElementById('b-name').value     = '';
   document.getElementById('b-icon').value     = '';
   document.getElementById('b-desc').value     = '';
@@ -7617,6 +7715,7 @@ function resetBatchModal() {
 }
 
 function saveBatch() {
+  if(refuseBatchChange()) return;
   const name = document.getElementById('b-name').value.trim();
   if(!name){ alert('Please enter a batch name.'); return; }
   const icon     = document.getElementById('b-icon').value.trim()   || '🍹';
@@ -7637,16 +7736,30 @@ function saveBatch() {
     const cost   = inputs[2].value;
     if(n) ingredients.push({n, qty, unit, cost: parseFloat(cost) || 0});
   });
-  batches.push({id:Date.now(), name, icon, desc, servings, sellPrice, unitVol, tareG, density, ingredients});
+  const batch = {id: _editingBatchId || Date.now(), name, icon, desc, servings, sellPrice, unitVol, tareG, density, ingredients};
+  const at = batches.findIndex(b => b.id === batch.id);
+  if(at >= 0) batches[at] = batch; else batches.push(batch);
   closeModal('newBatchModal');
   resetBatchModal();
   renderBatches();
-  dbSaveBatches();
+  saveAndReport('Cocktail batch “' + name + '”', () => dbSaveBatches(), () => showPersistToast('✓ Batch “' + name + '” saved'));
+}
+
+function deleteBatch(id) {
+  const b = batches.find(x => x.id === id);
+  if(!b || refuseBatchChange()) return;
+  if(!confirm('Delete the batch “' + b.name + '”? This cannot be undone.')) return;
+  batches = batches.filter(x => x.id !== id);
+  renderBatches();
+  saveAndReport('Deleting the batch “' + b.name + '”', () => dbSaveBatches(), () => showPersistToast('✓ Batch “' + b.name + '” deleted'));
 }
 
 function editBatch(id) {
   const b = batches.find(x => x.id === id);
-  if(!b) return;
+  if(!b || refuseBatchChange()) return;
+  resetBatchModal();
+  _editingBatchId = id;
+  document.getElementById('batch-modal-title').textContent = 'Edit cocktail batch';
   document.getElementById('b-name').value     = b.name;
   document.getElementById('b-icon').value     = b.icon;
   document.getElementById('b-desc').value     = b.desc || '';
@@ -7657,7 +7770,6 @@ function editBatch(id) {
   document.getElementById('b-density').value  = b.density  || '1.00';
   document.getElementById('ing-list').innerHTML = '';
   b.ingredients.forEach(i => addIngredientRow(i.n, i.qty, i.unit, i.cost));
-  batches = batches.filter(x => x.id !== id);
   updateBatchScalePreview();
   openModal('newBatchModal');
 }
@@ -9677,10 +9789,11 @@ let salesLoaded = false;
 function getSalesBlacklist() {
   return activeClient?._salesBlacklist || { cats: ['Food'], products: [] };
 }
-function saveSalesBlacklist(bl) {
-  if(activeClient) {
-    activeClient._salesBlacklist = bl;
-    dbSaveClient(activeClient);
+function saveSalesBlacklist(bl, okText) {
+  const c = activeClient;
+  if(c) {
+    c._salesBlacklist = bl;
+    saveAndReport('The sales exclusions', () => dbSaveClient(c), () => showPersistToast(okText || '✓ Sales exclusions saved'));
   }
 }
 function isSalesExcluded(row) {
@@ -9785,11 +9898,10 @@ function renderBlacklistManager() {
 function clearAllProductBlacklist() {
   const bl = getSalesBlacklist();
   bl.products = [];
-  saveSalesBlacklist(bl);
+  saveSalesBlacklist(bl, '✓ All product blacklist entries cleared');
   renderBlacklistManager();
   renderBlacklistChips();
   renderSalesTable(document.getElementById('sal-category-filter')?.value||'all');
-  showPersistToast('✓ All product blacklist entries cleared');
 }
 
 const DEMO_SALES = [
@@ -10182,20 +10294,21 @@ function saveRecipe() {
     ingredients
   };
 
-  dbSaveProducts(c);
+  const pos = _editingRecipePOS;
+  saveAndReport('The recipe for “' + pos + '”', () => dbSaveClient(c),
+    () => showPersistToast(`✓ Recipe saved for "${pos}" (${ingredients.length} ingredient${ingredients.length!==1?'s':''})`));
   closeModal('recipeEditorModal');
   renderRecipeList();
-  showPersistToast(`✓ Recipe saved for "${_editingRecipePOS}" (${ingredients.length} ingredient${ingredients.length!==1?'s':''})`);
 }
 
 function clearRecipeForItem() {
   const c = activeClient; if(!c||!_editingRecipePOS) return;
   if(!c.recipes) c.recipes = {};
   delete c.recipes[_editingRecipePOS];
-  dbSaveProducts(c);
+  const pos = _editingRecipePOS;
+  saveAndReport('Clearing the recipe for “' + pos + '”', () => dbSaveClient(c), () => showPersistToast(`✓ Recipe cleared for "${pos}"`));
   closeModal('recipeEditorModal');
   renderRecipeList();
-  showPersistToast(`Recipe cleared for "${_editingRecipePOS}"`);
 }
 
 function autoMatchRecipes() {
@@ -10224,9 +10337,9 @@ function autoMatchRecipes() {
   });
 
   if(matched) {
-    dbSaveProducts(c);
+    saveAndReport(matched + ' auto-matched recipes', () => dbSaveClient(c),
+      () => showPersistToast(`✓ Auto-matched ${matched} recipes from product catalogue`));
     renderRecipeList();
-    showPersistToast(`✓ Auto-matched ${matched} recipes from product catalogue`);
   } else {
     showPersistToast('No automatic matches found — add products to catalogue first');
   }
@@ -10279,11 +10392,11 @@ function runDepletion() {
   document.getElementById('depletion-results').style.display = 'block';
   document.getElementById('dep-run-date').textContent = 'Run '+new Date().toLocaleDateString('en-NZ',{day:'numeric',month:'short',year:'numeric'});
   document.getElementById('depletion-results').scrollIntoView({behavior:'smooth',block:'start'});
-  showPersistToast(`✓ Depletion calculated — ${results.length} products across ${sales.length} sale items`);
 
   // Save depletion to client for use in variance
   c.lastDepletion = depletion;
-  dbSaveProducts(c);
+  saveAndReport('The depletion result', () => dbSaveClient(c),
+    () => showPersistToast(`✓ Depletion calculated and saved — ${results.length} products across ${sales.length} sale items`));
 }
 
 function filterSalesTable() {
@@ -10291,33 +10404,67 @@ function filterSalesTable() {
   renderSalesTable(cat);
 }
 
+// r108 — three faults in one: the ✓ came up although nothing was ever saved; `idx` is a row of the table ON
+// SCREEN (variants combined, category filtered) but was read as a row of the raw import, so with either in
+// play the WRONG line changed; and session.sales, which Reports read, was left behind.
+let _salesTableRows = [];
 function updateSalesQty(idx, newVal) {
   const qty = parseFloat(newVal);
-  if(isNaN(qty) || qty < 0) return;
+  const shown = _salesTableRows[idx];
+  const redraw = () => renderSalesTable(document.getElementById('sal-category-filter')?.value||'all');
+  if(!shown) return;
+  if(isNaN(qty) || qty < 0) { redraw(); return; }
+  const src = shown._src;
+  const oldQty = src.reduce((s,r)=>s+(r.qty||0),0);
+  if(Math.abs(qty - oldQty) < 1e-9) return;
+  const c = activeClient; if(!c) return;
   const allRows = window._importedSalesRows || [];   // FIX (r26) — never fall back to DEMO_SALES for a real client
-  const row = allRows[idx];
-  if(!row) return;
-  const oldQty = row.qty;
-  row.qty = qty;
-  if(oldQty > 0) {
-    const factor = qty / oldQty;
-    row.rev = parseFloat((row.rev * factor).toFixed(2));
-    row.cog = parseFloat((row.cog * factor).toFixed(2));
-    row.gpd = parseFloat((row.gpd * factor).toFixed(2));
+  const session = (c.auditSessions||[]).find(s => s && s.salesRows === allRows);
+  if(!session || !src.every(r => allRows.includes(r))) {
+    // The venue was reloaded since this table was drawn: show the stored rows rather than edit a copy.
+    salesLoaded = false; window._importedSalesRows = null;
+    rehydrateSalesFromSession(); redraw();
+    alert('Not changed: the sales list was reloaded. Make the change again.');
+    return;
   }
+  if(isClosedSession(session)) { alert(noOpenPeriodText(c, 'This sales change')); redraw(); return; }
+  if(refuseWriteBackendDown('This sales change')) { redraw(); return; }
+  src.forEach((row, i) => {
+    const wasQty = row.qty||0, wasRev = row.rev||0;
+    if(oldQty > 0) {
+      const factor = qty / oldQty;
+      row.qty = +(wasQty * factor).toFixed(6);
+      row.rev = parseFloat((wasRev * factor).toFixed(2));
+      row.cog = parseFloat(((row.cog||0) * factor).toFixed(2));
+      row.gpd = parseFloat(((row.gpd||0) * factor).toFixed(2));
+    } else {
+      row.qty = i === 0 ? qty : 0;
+      if(i === 0 && !wasRev && row.price) row.rev = parseFloat((qty * row.price).toFixed(2));
+    }
+    const key = matchPOSNameToProduct(row.p, row.plu, c.products||[]) || row.p;
+    const tot = (session.sales||{})[key];
+    if(tot) {
+      tot.qty     = Math.max(0, +((tot.qty||0) + row.qty - wasQty).toFixed(6));
+      tot.revenue = Math.max(0, +((tot.revenue||0) + row.rev - wasRev).toFixed(2));
+    }
+  });
   const totalRev   = allRows.reduce((s,r)=>s+(r.rev||0),0);
   const totalItems = allRows.reduce((s,r)=>s+(r.qty||0),0);
   const revEl = document.getElementById('sal-revenue');
   const itmEl = document.getElementById('sal-items');
   if(revEl) revEl.textContent = '$'+totalRev.toLocaleString('en',{minimumFractionDigits:0,maximumFractionDigits:0});
   if(itmEl) itmEl.textContent = Math.round(totalItems);
-  renderSalesTable(document.getElementById('sal-category-filter')?.value||'all');
-  showPersistToast(`✓ ${row.p} qty updated to ${qty}`);
+  redraw();
+  saveAndReport('The sales quantity for ' + shown.p, () => { dbSaveSession(c, session); dbSaveClient(c); },
+    () => showPersistToast(`✓ ${shown.p} qty updated to ${qty}`));
 }
 
 function confirmZeroSales() {
   const c = activeClient; if(!c) return;
-  const hasData = (c.products||[]).some(p => p.qtySold > 0 || p.revenue > 0);
+  if(refuseWriteNoOpenPeriod(c, 'Clearing the sales')) return;
+  const sess = importTargetSession(c).session;
+  const hasData = (c.products||[]).some(p => p.qtySold > 0 || p.revenue > 0) || (c.wasteRows||[]).length > 0
+    || !!(sess && ((sess.salesRows||[]).length || Object.keys(sess.sales||{}).length));   // r108 — an import lives here
   if(!hasData) { showPersistToast('No sales data to clear'); return; }
 
   // Inline confirm — no browser alert
@@ -10342,6 +10489,13 @@ function confirmZeroSales() {
 
 function zeroAllSales() {
   const c = activeClient; if(!c) return;
+  if(refuseWriteBackendDown('Clearing the sales') || refuseWriteNoOpenPeriod(c, 'Clearing the sales')) return;
+  // r108 — the imported sales live in the OPEN period. Until now they were left there, so "cleared" sales
+  // came back on the next reload and never left the variance.
+  const sess = importTargetSession(c).session;
+  if(sess) { sess.sales = {}; sess.salesRows = []; sess.salesVoids = []; sess.salesWaste = []; sess.salesFilename = ''; }
+  salesLoaded = false;
+  window._importedSalesRows = null;
   // Clear sales fields on all products
   (c.products||[]).forEach(p => {
     p.qtySold   = 0;
@@ -10363,9 +10517,8 @@ function zeroAllSales() {
   document.getElementById('sal-empty').style.display = 'block';
   const badge = document.getElementById('sal-wastage-badge');
   if(badge) badge.style.display = 'none';
-  dbSaveProducts(c);
   renderSalesTable();
-  showPersistToast('✓ All sales data cleared');
+  saveAndReport('Clearing all sales', () => { if(sess) dbSaveSession(c, sess); dbSaveClient(c); }, () => showPersistToast('✓ All sales data cleared'));
 }
 
 function renderSalesTable(cat='all') {
@@ -10394,8 +10547,9 @@ function renderSalesTable(cat='all') {
       aggMap[key].cog += r.cog;
       aggMap[key].gpd += r.gpd;
       aggMap[key]._variants.push(r.p);
+      aggMap[key]._src.push(r);
     } else {
-      aggMap[key] = { ...r, _variants: [r.p] };
+      aggMap[key] = { ...r, _variants: [r.p], _src: [r] };
     }
   });
 
@@ -10406,6 +10560,7 @@ function renderSalesTable(cat='all') {
   }));
 
   const data = cat==='all' ? allRows : allRows.filter(r=>r.cat===cat);
+  _salesTableRows = data;   // r108 — what row i on screen stands for (see updateSalesQty)
 
   tbody.innerHTML = data.map((r,i)=>{
     const gpClass = r.gp>=75?'var(--green)':r.gp>=65?'var(--amber)':'var(--red)';
@@ -10556,6 +10711,7 @@ function handleSalesDrop(e) {
 }
 
 // ─── STEP 1: Parse the file ───────────────────────
+let _parsedWasteRows  = [];   // the last parsed file's POS waste
 let _pendingSalesData = null; // holds extracted rows before confirmation
 
 function processSalesFileStep1(file) {
@@ -10589,6 +10745,7 @@ function processSalesFileStep1(file) {
   reader.onload = (e) => {
     try {
       let rows = [];
+      _parsedWasteRows = [];
       if(ext === 'csv' || ext === 'txt') {
         rows = parseSalesCSV(e.target.result, file.name);
       } else if(ext === 'xlsx' || ext === 'xls') {
@@ -10613,7 +10770,7 @@ function processSalesFileStep1(file) {
         autoExcluded: bl.cats.includes(r.cat) || bl.products.includes(r.p),
       }));
 
-      _pendingSalesData = { rows: tagged, filename: file.name, voids: [], waste: [] };
+      _pendingSalesData = { rows: tagged, filename: file.name, voids: [], waste: [], clientWaste: _parsedWasteRows };
       const autoEx = tagged.filter(r=>r.autoExcluded).length;
       setStatus(`✓ ${rows.length} products found · ${autoEx} auto-excluded from previous settings`, 'var(--green)');
       setBadge('Review needed', 'var(--accent)');
@@ -10823,11 +10980,8 @@ function parsePOSFormat(lines, headerIdx, filename) {
     });
   }
 
-  // Store waste rows on client
-  if(wasteRows.length && activeClient) {
-    if(!activeClient.wasteRows) activeClient.wasteRows = [];
-    activeClient.wasteRows.push(...wasteRows);
-  }
+  // Handed on to confirmSalesImport (r108): they used to be added to the venue here, before anyone confirmed.
+  _parsedWasteRows = wasteRows;
 
   return rows;
 }
@@ -11001,12 +11155,23 @@ function confirmSalesImport(id) {
   if(!_pendingSalesData) return;
   const c        = activeClient; if(!c) return;
   const included = _pendingSalesData.rows.filter(r=>!r.excluded);
+  if(!included.length) { alert('Every line is excluded, so there is nothing to import.'); return; }
+  // r108 — the OPEN period or nothing. It used to take the last period whatever its state, and to say
+  // "✓ Imported" with no period at all, when the sales went nowhere.
+  if(refuseWriteBackendDown('This sales import') || refuseWriteNoOpenPeriod(c, 'This sales import')) return;
+  let session = importTargetSession(c).session;
+  if(!session) {   // a venue with no periods yet: start the first one, as an invoice import does
+    session = { id: newSessionId(), seq: nextSessionSeq(c), label: new Date().toLocaleDateString('en-NZ',{month:'long',year:'numeric'}),
+      status: 'open', openDate: new Date().toLocaleDateString('en-NZ',{day:'numeric',month:'short',year:'numeric'}),
+      purchases: {}, opening: {}, closing: {}, sales: {} };
+    if(!c.auditSessions) c.auditSessions = [];
+    c.auditSessions.push(session);
+    updateAuditPeriodCtx(c);
+  }
   populateSalesData(_pendingSalesData.filename, included, _pendingSalesData.voids, _pendingSalesData.waste);
 
   // ── Inject into active audit session so variance engine picks it up ──
-  const sessions = c.auditSessions || [];
-  const session  = sessions[sessions.length-1];
-  if(session) {
+  {
     if(!session.sales) session.sales = {};
 
     included.forEach(row => {
@@ -11038,20 +11203,23 @@ function confirmSalesImport(id) {
     session.salesFilename = _pendingSalesData.filename;
     session.salesVoids    = _pendingSalesData.voids || [];
     session.salesWaste    = _pendingSalesData.waste || [];
-
-    dbSaveSession(c, session);
   }
+  const waste = _pendingSalesData.clientWaste || [];
+  if(waste.length) c.wasteRows = (c.wasteRows || []).concat(waste);
 
   const reviewEl = document.getElementById(id+'-review');
   const badgeEl  = document.getElementById(id+'-badge');
   const statusEl = document.getElementById(id+'-status');
   const matched  = included.filter(r => matchPOSNameToProduct(r.p, r.plu, c.products||[])).length;
-  if(reviewEl) reviewEl.innerHTML = `
-    <div style="padding:12px;background:rgba(91,227,180,0.08);border:1px solid rgba(91,227,180,0.2);border-radius:10px;font-size:13px;color:var(--green);font-weight:600;">
-      ✓ Imported ${included.length} products · ${matched} matched to catalogue · sales data linked to variance
-    </div>`;
-  if(badgeEl)  { badgeEl.textContent='Imported'; badgeEl.style.color='var(--green)'; }
-  if(statusEl) statusEl.innerHTML = `✓ Done — <span style="color:var(--green);">${included.length} products</span> · <span style="color:var(--accent);">${matched} matched to catalogue</span>`;
+  const show = (text, badge, col) => {
+    if(reviewEl) reviewEl.innerHTML = '<div style="padding:12px;border:1px solid var(--border2);border-radius:10px;font-size:13px;font-weight:600;color:' + col + ';">' + text + '</div>';
+    if(badgeEl)  { badgeEl.textContent = badge; badgeEl.style.color = col; }
+    if(statusEl) { statusEl.textContent = text; statusEl.style.color = col; }
+  };
+  show('Saving…', 'Saving…', 'var(--text2)');
+  saveAndReport('The sales import', () => { dbSaveSession(c, session); dbSaveClient(c); },
+    () => show(`✓ Imported ${included.length} products · ${matched} matched to catalogue · sales data linked to variance`, 'Imported', 'var(--green)'),
+    kind => show(kind === 'refused' ? 'Not imported. See the message at the top.' : 'Not saved yet. See the message at the top.', 'Not saved', 'var(--red)'));
   _pendingSalesData = null;
 
   // Refresh variance if on that page
@@ -11322,6 +11490,8 @@ function saveEditedInvoice(idx) {
     return;
   }
 
+  if(refuseWriteBackendDown('This invoice')) return;   // the form stays open
+
   // Read all rows from DOM
   const container = document.getElementById('ei-lines');
   const rows = container ? Array.from(container.querySelectorAll('[id^="ei-row-"]')) : [];
@@ -11367,6 +11537,7 @@ function saveEditedInvoice(idx) {
   // Also update session.purchases so variance reflects the edited quantities —
   // OPEN sessions only (r61): closed periods read their frozen snapshot and must never
   // be retroactively edited. Only sessions actually changed are re-saved.
+  const changed = [];
   ;(c.auditSessions||[]).forEach(sess => {
     if(isClosedSession(sess) || !sess.purchases) return;
     let dirty = false;
@@ -11394,12 +11565,12 @@ function saveEditedInvoice(idx) {
         }
       }
     });
-    if(dirty) dbSaveSession(c, sess);
+    if(dirty) changed.push(sess);
   });
 
-  dbSaveClient(c);
+  saveAndReport('Invoice ' + d.r, () => { changed.forEach(sess => dbSaveSession(c, sess)); dbSaveClient(c); },
+    () => showPersistToast(`✓ Invoice updated — ${newLines.length} line items saved`));
   document.getElementById('invoice-edit-overlay')?.remove();
-  showPersistToast(`✓ Invoice updated — ${newLines.length} line items saved`);
   // Re-render the purchases page so the recalculated total/item count show immediately
   if(document.getElementById('page-purchases')?.classList.contains('active')) renderPage('purchases');
   // Re-render variance immediately if on that page
@@ -12019,10 +12190,11 @@ function applyDumpEnrichment(enrichId, dumpId, clientId) {
   const c       = clients.find(x=>String(x.id)===String(clientId));
   const invoice = getDumpInvoice(dumpId);
   if(!c || !invoice) return;
+  saveAndReport('Invoice ' + (invoice.invoiceRef || 'from ' + (invoice.supplier || 'an unknown supplier')), () => {
   const prevClient = activeClient;
   activeClient = c;
-  const applied = applyInvoiceToProducts(enrichId);
-  activeClient = prevClient;
+  let applied;
+  try { applied = applyInvoiceToProducts(enrichId); } finally { activeClient = prevClient; }
   // r80 FIX 2 — applyInvoiceToProducts returns false when it REFUSED the write (no open
   // period). Bail before addDumpInvoiceToClient pushes its own delivery and archive row, or
   // the dump path would half-import exactly what the refusal just prevented.
@@ -12034,6 +12206,7 @@ function applyDumpEnrichment(enrichId, dumpId, clientId) {
   const enrichRes = document.getElementById(enrichId + '-results');
   if(!invoice.invoiceRef && enrichRes && enrichRes._invoiceRef) invoice.invoiceRef = enrichRes._invoiceRef;
   addDumpInvoiceToClient(c, invoice, dumpId);
+  });
 }
 
 function addDumpInvoiceToClient(c, invoice, id) {
@@ -12051,6 +12224,7 @@ function addDumpInvoiceToClient(c, invoice, id) {
     return;
   }
 
+  let addedDelivery = false;
   const total = (invoice.invoiceTotal || invoice.items.reduce((s,i)=>s+(i.lineTotal||0),0)).toFixed(2);
   if(!c.deliveries) c.deliveries = [];
 
@@ -12068,6 +12242,7 @@ function addDumpInvoiceToClient(c, invoice, id) {
   if(!c.invoiceArchive) c.invoiceArchive = [];
   const archiveRef = invoice.invoiceRef || 'AUTO-'+Math.floor(Math.random()*90000+10000);
   if(!c.invoiceArchive.find(a=>a.r===archiveRef)) {
+    addedDelivery = true;   // the archive row is a change to save too
     c.invoiceArchive.push({
       r: archiveRef,
       s: invoice.supplier || 'Unknown',
@@ -12112,14 +12287,21 @@ function addDumpInvoiceToClient(c, invoice, id) {
         c.suppliers.push({ name: invoice.supplier, contact:'', email:'', phone:'', notes:'' });
       }
     }
-    dbSaveClient(c);
+    addedDelivery = true;
   }
 
   // Update the row UI
   const badgeEl  = document.getElementById(id+'-badge');
   const statusEl = document.getElementById(id+'-status');
-  if(badgeEl)  { badgeEl.textContent='Imported'; badgeEl.style.color='var(--green)'; }
-  if(statusEl) statusEl.innerHTML = `✓ Imported to <strong style="color:var(--text);">${c.name}</strong>`;
+  if(badgeEl)  { badgeEl.textContent='Saving…'; badgeEl.style.color='var(--text2)'; }
+  if(statusEl) statusEl.textContent = 'Saving…';
+  saveAndReport('Invoice ' + archiveRef, () => { if(addedDelivery) dbSaveClient(c); }, () => {
+    if(badgeEl)  { badgeEl.textContent='Imported'; badgeEl.style.color='var(--green)'; }
+    if(statusEl) statusEl.innerHTML = `✓ Imported to <strong style="color:var(--text);">${c.name}</strong>`;
+  }, kind => {
+    if(badgeEl)  { badgeEl.textContent='Not saved'; badgeEl.style.color='var(--red)'; }
+    if(statusEl) statusEl.textContent = kind === 'refused' ? 'Not imported. See the message at the top.' : 'Not saved yet. See the message at the top.';
+  });
 }
 // Reads PDF invoices via Anthropic API and extracts line items
 
@@ -12454,11 +12636,22 @@ function viewInvoicePDF(file) {
   }
 }
 
+// r108 — an invoice reaches the review bay only once its removal from the history has landed. Before, a
+// refused removal left it in both places, and importing it again counted it twice.
+function invoiceBackToBay(c, d) {
+  const prev = activeClient;
+  activeClient = c;
+  try { restoreInvoiceToProcessingBay(d); } finally { activeClient = prev; }
+  if(activeClient === c && document.getElementById('page-purchases')?.classList.contains('active')) renderPage('purchases');
+  showPersistToast('↩ Invoice restored to review bay');
+}
+
 function reimportArchivedInvoice(ref) {
   const c = activeClient; if(!c) return;
   const idx = (c.invoiceArchive||[]).findIndex(a => a.r === ref);
   if(idx < 0) return;
   const a = c.invoiceArchive[idx];
+  if(refuseWriteBackendDown('Sending this invoice back')) return;
 
   // Preserve any uploaded PDF link (from the archive entry or a still-present delivery)
   // so it survives the re-import and the 📄 PDF ↗ badge keeps opening the PDF.
@@ -12468,12 +12661,10 @@ function reimportArchivedInvoice(ref) {
   // invoice isn't duplicated and isDuplicateInvoice won't false-positive.
   c.invoiceArchive.splice(idx, 1);
   c.deliveries = (c.deliveries||[]).filter(d => d.r !== a.r);
-  dbSaveClient(c);
-
   // FIX 2/4 — guarantee caseSize is present on every line handed to the restore flow.
-  restoreInvoiceToProcessingBay({ ...a, pdfUrl, items: preserveCaseSizes(a.items || a.lines, c) });
+  const back = { ...a, pdfUrl, items: preserveCaseSizes(a.items || a.lines, c) };
+  saveAndReport('Sending invoice ' + a.r + ' back to the review bay', () => dbSaveClient(c), () => invoiceBackToBay(c, back));
   renderPage('purchases');
-  showPersistToast('↩ Invoice restored to review bay');
 }
 
 function deleteInvoice(idx) {
@@ -12494,6 +12685,7 @@ function deleteInvoice(idx) {
   // period. Edit-in-place and permanent delete stay available.
   const invReopened = invPeriod && invPeriod.status === 'reopened';
   const overlay = document.createElement('div');
+  overlay.id = 'invoice-remove-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:9999;display:flex;align-items:center;justify-content:center;';
   overlay.innerHTML = `
     <div style="background:var(--bg2);border:1px solid var(--border2);border-radius:16px;padding:24px;max-width:380px;width:90%;">
@@ -12518,7 +12710,8 @@ function deleteInvoice(idx) {
   if(rearchiveBtn) rearchiveBtn.onclick = () => {
     overlay.remove();
     const d = c.deliveries[idx];
-    if(!d) return;
+    if(!d || refuseWriteBackendDown('Removing this invoice')) return;
+    const changed = [];
     // FIX 2/4 — capture the lines with caseSize preserved BEFORE mutating anything,
     // so it survives the delete → restore → re-import cycle.
     const restoredLines = preserveCaseSizes(d.lines, c);
@@ -12533,22 +12726,22 @@ function deleteInvoice(idx) {
       Object.keys(sess.purchases).forEach(name => {
         if(sess.purchases[name].invoiceRef === d.r) { delete sess.purchases[name]; dirty = true; }
       });
-      if(dirty) dbSaveSession(c, sess);
+      if(dirty) changed.push(sess);
     });
     // FIX 1 — remove from BOTH deliveries and invoiceArchive before restoring
     c.deliveries.splice(idx, 1);
     if(c.invoiceArchive) c.invoiceArchive = c.invoiceArchive.filter(a => a.r !== d.r);
-    dbSaveClient(c);
-    // Restore to processing bay (reuses the original card if it's still in the DOM)
-    restoreInvoiceToProcessingBay({ ...d, lines: restoredLines });
+    // Then to the processing bay (reuses the original card if it's still in the DOM)
+    saveAndReport('Sending invoice ' + d.r + ' back to the review bay', () => { changed.forEach(sess => dbSaveSession(c, sess)); dbSaveClient(c); },
+      () => invoiceBackToBay(c, { ...d, lines: restoredLines }));
     renderPage('purchases');
     if(document.getElementById('page-variances')?.classList.contains('active')) renderVarTable();
-    showPersistToast('Invoice sent back to review bay');
   };
   overlay.querySelector('#del-inv-confirm').onclick = () => {
     overlay.remove();
     const d = c.deliveries[idx];
-    if(!d) return;
+    if(!d || refuseWriteBackendDown('Removing this invoice')) return;
+    const changed = [];
     // Remove purchases from OPEN sessions that came from this invoice (r61 — closed
     // periods are frozen history; the guard at the top of deleteInvoice already blocked
     // closed-period invoices). Persist each mutated session row (FIX 3) so the removal
@@ -12559,15 +12752,15 @@ function deleteInvoice(idx) {
       Object.keys(sess.purchases).forEach(name => {
         if(sess.purchases[name].invoiceRef === d.r) { delete sess.purchases[name]; dirty = true; }
       });
-      if(dirty) dbSaveSession(c, sess);
+      if(dirty) changed.push(sess);
     });
     // Permanent delete — remove from history AND archive
     c.deliveries.splice(idx, 1);
     if(c.invoiceArchive) c.invoiceArchive = c.invoiceArchive.filter(a=>a.r!==d.r);
-    dbSaveClient(c);
+    saveAndReport('Deleting invoice ' + d.r, () => { changed.forEach(sess => dbSaveSession(c, sess)); dbSaveClient(c); },
+      () => showPersistToast('✓ Invoice permanently deleted'));
     renderPage('purchases');
     if(document.getElementById('page-variances')?.classList.contains('active')) renderVarTable();
-    showPersistToast('Invoice permanently deleted');
   };
 }
 
@@ -13615,7 +13808,7 @@ function isPdfFile(file) {
 // dbLoadAll, and an 'unreachable' report flips _dbDown, which refuses every database write in
 // the app. None of that is true when a FILE fails to reach the WORKER: the invoice itself was
 // saved normally. So the upload keeps its own state and its own banner, built on the same
-// fixed-top pattern, and never touches _dbDown or _dbSaveFail.
+// fixed-top pattern, and never touches _dbDown or the save list (r108).
 let _uploadFails = [];   // [{ slug, rawRef, ref, name, type, size, reason, status, message, file, at }]
 
 function invoiceUploadRetryable(f) {
@@ -13720,22 +13913,25 @@ function dismissInvoiceUploadFails() {
 // Retry re-sends the SAME file, then re-resolves the venue and the invoice BY SLUG AND REF at
 // that moment — never a held object: a reload since the failure rebuilds `clients` wholesale
 // (pitfall #2), and saving a stale client object would overwrite newer work.
+function linkInvoicePdf(slug, ref, url) {
+  const c    = (clients || []).find(x => clientSlug(x) === slug);
+  const hits = c ? (c.deliveries || []).filter(d => d && d.r === ref) : [];
+  if (!hits.length) {
+    console.warn('[AuditPro] r100 — PDF stored, but no invoice with ref', ref, 'was found to link it to');
+    alert('The PDF for ' + ref + ' is now stored, but no invoice with that reference was found '
+      + 'to link it to — it may have been deleted since.');
+    return;
+  }
+  hits.forEach(d => { d.pdfUrl = url; });
+  saveAndReport('The PDF link on invoice ' + ref, () => dbSaveClient(c), () => showPersistToast('✓ Invoice PDF saved'));
+}
+
 async function retryInvoiceUploads() {
   const pending = _uploadFails.filter(invoiceUploadRetryable);
   for (const f of pending) {   // sequential — pitfall #3
     const url = await uploadInvoicePDF(f.file, f.rawRef, f.slug);
     if (!url) continue;        // uploadInvoicePDF has already re-reported it
-    const c    = (clients || []).find(x => clientSlug(x) === f.slug);
-    const hits = c ? (c.deliveries || []).filter(d => d && d.r === f.rawRef) : [];
-    if (!hits.length) {
-      console.warn('[AuditPro] r100 — PDF stored, but no invoice with ref', f.rawRef, 'was found to link it to');
-      alert('The PDF for ' + f.rawRef + ' is now stored, but no invoice with that reference was found '
-        + 'to link it to — it may have been deleted since.');
-      continue;
-    }
-    hits.forEach(d => { d.pdfUrl = url; });
-    dbSaveClient(c);
-    showPersistToast('✓ Invoice PDF saved');
+    linkInvoicePdf(f.slug, f.rawRef, url);
   }
   if (document.getElementById('page-purchases')?.classList.contains('active')) renderPage('purchases');
 }
@@ -13818,7 +14014,19 @@ async function attachInvoicePDF(idx, input) {
 //                 data, and the r78 duplicate guard when the user cancels.
 // So `if (!applied)` would treat a successful import as a failure, and `if (applied)` would
 // never fire at all. Only the strict test separates the refusal from the rest.
+// r108 — one action for the whole import: the venue, the period and the shared list. FALSE is still the one
+// refusal signal, and a refused or cancelled import starts no save, so nothing says ✓.
 function applyInvoiceToProducts(id) {
+  let out;
+  const res = document.getElementById(id + '-results');
+  saveAndReport('Invoice ' + ((res && res._invoiceRef) || 'from ' + ((res && res._invoiceSupplier) || 'an unknown supplier')), a => {
+    a.venue = (activeClient && activeClient.name) || 'this venue';
+    out = applyInvoiceLines(id);
+  });
+  return out;
+}
+
+function applyInvoiceLines(id) {
   const c   = activeClient;
   if(!c) { alert('No client selected — please select a client first.'); return; }
   // r98 — sits with the r80, r86 and r88 refusals, above every write. Returns FALSE, which
@@ -14124,7 +14332,6 @@ function applyInvoiceToProducts(id) {
   });
 
   // Save to Supabase
-  dbSaveProducts(c);
   dbSaveClient(c);
 
   // Sync invoice purchases into active/latest audit session for variance
@@ -14308,10 +14515,22 @@ function applyInvoiceToProducts(id) {
   // the stored code is kept and the disagreement reported, never overwritten.
   if(codesLearned.length)     console.log('[AuditPro] r88 — supplier codes remembered:', codesLearned);
   if(codesConflicting.length) console.warn('[AuditPro] r88 — supplier code CONFLICTS (stored value kept):', codesConflicting);
-  res.innerHTML = `<div style="padding:12px;background:rgba(91,227,180,0.08);border:1px solid rgba(91,227,180,0.2);border-radius:10px;font-size:13px;color:var(--green);font-weight:600;">
+  const doneHTML = `<div style="padding:12px;background:rgba(91,227,180,0.08);border:1px solid rgba(91,227,180,0.2);border-radius:10px;font-size:13px;color:var(--green);font-weight:600;">
     ✓ Done — ${added} products added, ${updated} prices updated.${codesLearned.length ? ` <span style="color:var(--text3);font-weight:500;">· ${codesLearned.length} supplier code${codesLearned.length!==1?'s':''} remembered</span>` : ''}${codesConflicting.length ? ` <span style="color:var(--amber);font-weight:500;">· ${codesConflicting.length} code conflict${codesConflicting.length!==1?'s':''} — see console</span>` : ''}
     <button class="btn btn-secondary" style="font-size:11px;padding:3px 10px;margin-left:10px;" onclick="navigate('products')">View products →</button>
   </div>`;
+  const waitHTML = t => '<div style="padding:12px;border:1px solid var(--border2);border-radius:10px;font-size:13px;color:var(--text2);font-weight:600;">' + t + '</div>';
+  res.innerHTML = waitHTML('Saving…');
+  const badgeNow = (text, col) => { const b = document.getElementById(id+'-badge'); if(b) { b.textContent = text; b.style.color = col; } };
+  _saveAction.onSaved.push(() => {
+    res.innerHTML = doneHTML;
+    badgeNow('✓ Imported', 'var(--green)');
+    if(id.startsWith('inv-restored-')) dismissInvoiceCard(id);
+  });
+  _saveAction.onNotSaved.push(kind => {
+    res.innerHTML = waitHTML(kind === 'refused' ? 'Not imported. See the message at the top.' : 'Not saved yet. See the message at the top.');
+    badgeNow('Not saved', 'var(--red)');
+  });
 
   renderProducts(c);
   if(document.getElementById('page-variances')?.classList.contains('active')) renderVarTable();
@@ -14427,10 +14646,8 @@ function applyInvoiceToProducts(id) {
         showPersistToast('📎 Uploading invoice PDF…');
         uploadInvoicePDF(sourceFile, delivery.r, clientSlug(c)).then(url => {
           if(url) {
-            delivery.pdfUrl = url;
-            dbSaveClient(c);
-            console.log('[AuditPro] PDF stored:', url);
-            showPersistToast('✓ Invoice PDF saved');
+            console.log('[AuditPro] PDF stored');
+            linkInvoicePdf(clientSlug(c), delivery.r, url);
           }
           // r100 — no failure toast here any more: uploadInvoicePDF has already put a failure in
           // the persistent upload banner, naming this invoice, with a Retry. The invoice is saved.
@@ -14448,13 +14665,9 @@ function applyInvoiceToProducts(id) {
   // Update processing card to show imported state — or remove it if it was a restored card
   const cardEl = document.getElementById(id);
   if(cardEl) {
-    if(id.startsWith('inv-restored-')) {
-      dismissInvoiceCard(id);
-    } else {
+    if(!id.startsWith('inv-restored-')) {
       const btnsEl = cardEl.querySelector('[style*="display:flex;gap:8px;align-items:center"]');
-      if(btnsEl) btnsEl.innerHTML = `<span style="font-size:12px;padding:6px 14px;border-radius:8px;background:rgba(91,227,180,0.1);color:var(--green);border:1px solid rgba(91,227,180,0.2);font-weight:600;">✓ Imported to purchase history</span>`;
-      const badgeEl = document.getElementById(id+'-badge');
-      if(badgeEl) { badgeEl.textContent = '✓ Imported'; badgeEl.style.color = 'var(--green)'; }
+      if(btnsEl) btnsEl.innerHTML = `<span style="font-size:12px;padding:6px 14px;border-radius:8px;background:rgba(91,227,180,0.1);color:var(--green);border:1px solid rgba(91,227,180,0.2);font-weight:600;">Sent to purchase history</span>`;
     }
   }
 }
@@ -14593,6 +14806,7 @@ function resetInvoiceModal() {
 }
 
 function saveManualInvoice() {
+  if (refuseWriteBackendDown('This invoice')) return;
   const supplier = document.getElementById('mi-supplier')?.value.trim();
   if (!supplier) { alert('Please enter a supplier name.'); return; }
   const ref     = document.getElementById('mi-ref')?.value.trim() || 'MANUAL-' + Math.floor(Math.random()*90000+10000);
@@ -14672,7 +14886,8 @@ function saveManualInvoice() {
     });
     // r77 — this write was never persisted: the delivery lived only in memory and was
     // lost on the next dbLoadAll (which replaces clients[i] with the DB row wholesale).
-    dbSaveClient(activeClient);
+    const c = activeClient;
+    saveAndReport('Invoice ' + ref, () => dbSaveClient(c), () => showPersistToast('✓ Invoice ' + ref + ' saved'));
     renderPage('purchases');
   }
   closeModal('newPurchaseModal');
@@ -15163,10 +15378,9 @@ function saveStockAdjustment() {
     if (!existing.invoiceRef) existing.invoiceRef = invRef;
   });
 
-  dbSaveClient(c);
-  dbSaveSession(c, target);
+  saveAndReport('The stock adjustment (' + reasonLabel + ')', () => { dbSaveClient(c); dbSaveSession(c, target); },
+    () => showPersistToast(`✓ ${reasonLabel} recorded — ${lines.length} product${lines.length !== 1 ? 's' : ''}`));
   closeModal('stockAdjustmentModal');
-  showPersistToast(`✓ ${reasonLabel} recorded — ${lines.length} product${lines.length !== 1 ? 's' : ''}`);
   renderPage('purchases');
   if (document.getElementById('page-variances')?.classList.contains('active')) renderVarTable();
 }
@@ -15203,6 +15417,8 @@ function initStocktakeSession() {
   buildQR('qr-grid');
   buildQR('modal-qr-grid');
   updateSessionLines();
+  const held = _stagedHeld.get(c.id);   // r108 — a count put back while another venue was open
+  if(held) held();
 }
 
 function updateSessionLines() {
@@ -15288,6 +15504,7 @@ async function importByCode() {
       + '&client_slug=eq.' + encodeURIComponent(clientSlug(venue))
       + '&order=created_at.desc.nullslast&limit=1&select=*');
     if (!res.ok) { alert(importByCodeFailText(code, res)); return; }
+    if (activeClient !== venue) { alert('Not imported: you changed venue while ' + code + ' was loading. Enter it again.'); return; }
     const data = res.rows;
     if(data && data.length > 0) {
       const record = data[0];
@@ -15308,10 +15525,9 @@ async function importByCode() {
         showPersistToast('Import refused — fix the product names, then enter ' + code + ' again');
         return;
       }
-      markCountImported(code, record.lines, record);
-      showPersistToast(prior.length
+      saveAndReport('The import record for ' + code, () => markCountImported(code, record.lines, record), () => showPersistToast(prior.length
         ? `↻ Imported ${code} again — ${record.lines} lines (imported ${prior.length} time${prior.length === 1 ? '' : 's'} before; every import is kept in the list)`
-        : `✓ Count imported — ${record.lines} lines from ${record.client}`);
+        : `✓ Count imported — ${record.lines} lines from ${record.client}`));
       return;
     } else {
       showPersistToast('Code ' + code + ' not found for ' + (venue.name || 'this venue') + ' — check the code, or try CSV upload');
@@ -15972,11 +16188,9 @@ function finaliseStocktake(){
   c.lastAudit = today;
 
   // Persist to DB
-  if (c.auditSessions && c.auditSessions.length) {
-    const latest = c.auditSessions[c.auditSessions.length - 1];
-    dbSaveSession(c, latest);
-  }
-  dbSaveClient(c);
+  const putBack = stagedCountSnapshot(c);
+  saveAndReport('The finalised count for ' + formatSessionLabel(sess), () => { dbSaveSession(c, sess); dbSaveClient(c); },
+    () => showPersistToast('✓ Count finalised and saved'), kind => { if (kind === 'refused') putBack(); });
   updateAuditPeriodCtx(c);
   // r45 — this finalise consumed the staged count: clear it (desktop rows + mobile
   // staging + UI) so it doesn't linger across SPA navigation and can't be re-aggregated
@@ -15984,6 +16198,32 @@ function finaliseStocktake(){
   // above; only clear on this successful path (the only earlier exit is the !c guard).
   clearStagedCount();
   navigate('variances');
+  return true;   // r108 — anything else means it was refused and nothing changed
+}
+
+// r108 — a finalise or rollover empties the staged count. If its save is then refused, the counted rows go
+// back exactly as they were: they exist nowhere else.
+const _stagedHeld = new Map();   // venue id → puts its count back
+function stagedCountSnapshot(c) {
+  const bodyEl = document.getElementById('stocktake-body');
+  const rows   = bodyEl ? Array.from(bodyEl.children) : [];
+  const mobile = stkSession.mobileRows;
+  const putBack = () => {
+    if(!rows.length && !mobile.length) return;
+    // Another venue's stocktake is open: hold the rows until this venue's is opened again.
+    if(stkSession.clientId && stkSession.clientId !== c.id) { _stagedHeld.set(c.id, putBack); return; }
+    _stagedHeld.delete(c.id);
+    if(bodyEl) rows.forEach(tr => bodyEl.appendChild(tr));
+    stkSession.mobileRows = mobile.concat(stkSession.mobileRows);
+    renderMobileCounts();
+    const chip = document.getElementById('combined-chip');
+    if(chip) { chip.textContent = 'Pending review'; chip.classList.remove('chip-green'); chip.classList.add('chip-amber'); }
+    const btn = document.getElementById('combined-review-btn');
+    if(btn) btn.style.display = '';
+    updateSessionLines();
+    if(activeClient === c) navigate('stocktake');
+  };
+  return putBack;
 }
 
 // Reset the staged stocktake count to empty — desktop table, mobile staging, and the
@@ -16294,7 +16534,8 @@ function finalisePageReview() {
   // finaliseStocktake() locks closing + runs variance on the current session and navigates
   // to the variance page. It is the working, wrapped path (persists via the r-wrap) — reused
   // verbatim so we don't fork the finalise logic.
-  finaliseStocktake();
+  saveAndReport('Finalise & run variance', () => {
+  if(!finaliseStocktake()) return;   // r108 — refused: it used to stamp and save the notes anyway
 
   // Attach the page's notes / planned next date onto the just-finalised current period.
   const sess = currentSession(c);
@@ -16304,6 +16545,7 @@ function finalisePageReview() {
     dbSaveSession(c, sess);
     dbSaveClient(c);
   }
+  });
 }
 
 // STAGE 2 (r58) FIX 1/2/3 — the real, GUARDED rollover chain. Closes the current finalised
@@ -16432,23 +16674,23 @@ function rolloverPeriod() {
   //    r99 FIX 3 — the promises are CAPTURED (they were fire-and-forget) purely so the
   //    automatic snapshot below can wait for these three writes to land before it reads the
   //    server back. Nothing here awaits them, so the rollover behaves exactly as before.
-  const _rollSaves = [dbSaveSession(c, cur), dbSaveSession(c, newSess), dbSaveClient(c)];
+  //    r108 — the ✓ and the snapshot wait until all three have landed, at once or by a later Retry.
+  const putBack = stagedCountSnapshot(c);
+  saveAndReport('Closing ' + formatSessionLabel(cur) + ' and starting the new period',
+    () => { dbSaveSession(c, cur); dbSaveSession(c, newSess); dbSaveClient(c); },
+    () => {
+      showPersistToast(`✓ Period closed. New period started — opening carried over from last closing (${closingKeys} products).`);
+      if (_isOwner === false) saveNote(ROLLED_NO_BACKUP_TEXT, 'info');   // only the owner can take a backup (r102)
+      else backupSnapshotAfterRollover(c, cur).catch(e => console.error('[AuditPro] r99 — rollover snapshot failed:', e));
+    },
+    kind => { if (kind === 'refused') putBack(); });
   updateAuditPeriodCtx(c);
 
   // 5) Clear any staged rows so the new period starts from an empty count, then land the
   //    user on the stocktake page ready to count.
   clearStagedCount();
-  showPersistToast(`✓ Period closed. New period started — opening carried over from last closing (${closingKeys} products).`);
   navigate('stocktake');
-  // 6) r99 FIX 3 — AUTOMATIC SNAPSHOT. Detached on purpose: the rollover is COMPLETE and must
-  //    stand whatever happens here, so nothing awaits this and no failure path returns into the
-  //    rollover. It waits on the three writes above only so that what it reads back from the
-  //    server INCLUDES this rollover — allSettled, not all, because a write that failed has
-  //    already been reported loudly by r98 and must not stop the backup from capturing whatever
-  //    is genuinely on the server.
-  Promise.allSettled(_rollSaves)
-    .then(() => backupSnapshotAfterRollover(c, cur))
-    .catch(e => console.error('[AuditPro] r99 — rollover snapshot failed:', e));
+  // 6) r99 FIX 3 — the AUTOMATIC SNAPSHOT is started above, detached: the rollover stands whatever happens to it.
 }
 
 // ─── STAGE 3 (r62) — REOPEN A CLOSED PERIOD ──────
@@ -16530,7 +16772,7 @@ function reopenPeriod(sessionId) {
 
   const label = formatSessionLabel(sess);
   const ok = confirm(`Reopen ${label} for amendment?\n\nThis period's variance was locked on ${sess.closeDate || '—'}. Reopening lets you edit or delete its invoices, and its variance will recompute live. New invoices, counts and sales still go to the current period.\n\nWhen you're done, re-close it to lock the amended numbers into audit history. Reopening a period you have already reported on changes recorded audit results.`);
-  if(!ok) return;
+  if(!ok || refuseWriteBackendDown('Reopening this period')) return;
 
   // One-shot backup of the frozen state — enables a future "cancel reopen" restore;
   // deleted at re-close. The frozen fields themselves stay IN PLACE: the live branch
@@ -16547,9 +16789,8 @@ function reopenPeriod(sessionId) {
   }));
   sess.status = 'reopened';
 
-  dbSaveSession(c, sess);
-  dbSaveClient(c);
-  showPersistToast(`🔓 ${label} reopened — invoice edits unlocked. Re-close to lock the amended numbers.`);
+  saveAndReport('Reopening ' + label, () => { dbSaveSession(c, sess); dbSaveClient(c); },
+    () => showPersistToast(`🔓 ${label} reopened — invoice edits unlocked. Re-close to lock the amended numbers.`));
   // Pin the view to what was just reopened + refresh the period-scoped pages.
   switchAuditPeriod(sess.id);
 }
@@ -16582,7 +16823,7 @@ function recloseReopenedPeriod() {
   const ok = confirm(succ
     ? `Lock ${label} with the amended numbers?\n\nIts variance snapshot will be recalculated and frozen. ${succLabel}'s opening stock will be updated from ${label}'s corrected closing, and ${succLabel}'s variance will be recomputed.`
     : `Lock ${label} with the amended numbers?\n\nIts variance snapshot will be recalculated and frozen.`);
-  if(!ok) return;
+  if(!ok || refuseWriteBackendDown('Re-closing this period')) return;
 
   // Freeze WHILE the status is still 'reopened' so computeVariances takes the live
   // branch (scoped deliveries reflecting the amendments), THEN flip the status —
@@ -16614,12 +16855,10 @@ function recloseReopenedPeriod() {
         freezeSessionSnapshot(c, succ);
       } catch (e) { console.error('[AuditPro] cascade snapshot failed:', e); }
     }
-    dbSaveSession(c, succ);
   }
 
-  dbSaveSession(c, sess);
-  dbSaveClient(c);
-  showPersistToast(`🔒 ${label} re-closed — amended numbers locked into history.${succ ? ` ${succLabel}'s opening updated.` : ''}`);
+  saveAndReport('Re-closing ' + label, () => { if(succ) dbSaveSession(c, succ); dbSaveSession(c, sess); dbSaveClient(c); }, () =>
+  showPersistToast(`🔒 ${label} re-closed — amended numbers locked into history.${succ ? ` ${succLabel}'s opening updated.` : ''}`));
   // Keep the view pinned on the just-locked period + refresh the period-scoped pages.
   switchAuditPeriod(sess.id);
 }
@@ -16681,6 +16920,7 @@ function saveAmendClosing() {
     _amendClosingTarget = null;
     return;
   }
+  if(refuseWriteBackendDown('This amended count')) return;
   const existing = (sess.closing || {})[product];
   if(existing && isWeighedEntry(existing)) {
     // Shouldn't be reachable (openAmendClosing refuses weighed) — but a sync could have
@@ -16712,12 +16952,10 @@ function saveAmendClosing() {
   if(!Array.isArray(sess.amendments)) sess.amendments = [];
   sess.amendments.push({ product, oldUnits, newUnits, oldEntry, newEntry, ts: new Date().toISOString() });
 
-  dbSaveSession(c, sess);
-  dbSaveClient(c);
   closeModal('amendClosingModal');
   _amendClosingTarget = null;
   const fq = v => (Math.round(v * 100) / 100).toString();
-  showPersistToast(`✏️ ${product} closing amended: ${fq(oldUnits)} → ${fq(newUnits)} ${unit}. Variance updated.`);
+  saveAndReport('The amended count for ' + product, () => { dbSaveSession(c, sess); dbSaveClient(c); }, () => showPersistToast(`✏️ ${product} closing amended: ${fq(oldUnits)} → ${fq(newUnits)} ${unit}. Variance updated.`));
   // 'reopened' sits outside isClosedSession(), so computeVariances takes the LIVE branch
   // and reads sess.closing fresh — the amended figure + recomputed variance show now.
   renderVarTable();
@@ -17036,6 +17274,7 @@ function closeUnknownBarcodePanel() {
 
 function confirmNewBarcodeProduct() {
   const c = activeClient; if(!c) return;
+  if(refuseWriteBackendDown('This product')) return;
   const panel   = document.getElementById('stk-unknown-barcode');
   const barcode = panel._barcode || '';
   const name    = document.getElementById('stk-new-prod-name').value.trim();
@@ -17060,18 +17299,20 @@ function confirmNewBarcodeProduct() {
 
   if(!c.products) c.products = [];
   c.products.push(prod);
-  addToMasterCatalogue(prod);
-  dbSaveProducts(c);
 
   // Add to count
   const loc = document.getElementById('manual-location')?.value || 'Main bar';
   addRow(name, loc, qty.toString(), 'Bottles');
   updateSessionLines();
+  const row = document.getElementById('stocktake-body')?.lastElementChild;
+  saveAndReport('“' + name + '”', a => { a.venue = c.name || 'this venue'; addToMasterCatalogue(prod); dbSaveClient(c); },
+    () => showPersistToast(`✓ "${name}" created and added to count`),
+    // Refused: the product is not in the catalogue, so its count row would be dropped without a word.
+    kind => { if(kind === 'refused' && row) { row.remove(); updateSessionLines(); } });
 
   // Play success beep and close panel
   playBeep('success');
   closeUnknownBarcodePanel();
-  showPersistToast(`✓ "${name}" created and added to count`);
 }
 
 function simulateScan(){
@@ -17584,35 +17825,13 @@ function clientSlug(client) {
 // r102 FIX 5 — and a 204 was not proof either. It is now DB.patchResult: the signed-in login's token,
 // the changed row asked back, and ZERO rows changed reported as a failure. That is the case that said
 // "✓ Saved" for every new venue since May (a PATCH of a slug no row has; FIX 6).
+// r108 — it registers with the save ledger (saveBegin / saveEnd). It says nothing itself: the ✓ belongs to
+// the action, once every save in it has landed.
 async function dbSaveClient(client) {
-  if (!DB._ready) return false;
   const slug = clientSlug(client);
-  const what = 'Venue data for ' + ((client && client.name) || slug);
-  const res  = await DB.patchResult('ap_clients', '?slug=eq.' + encodeURIComponent(slug), { data: client });
-  if (res.ok) { noteWriteOk(); showPersistToast('✓ Saved'); return true; }
-  reportWriteFailure(what, res.reason, res.status,
-    res.reason === 'norows' ? 'no ap_clients row changed for slug ' + slug : writeFailDetail(res));
-  return false;
-}
-
-// Save all products for a client — PATCH existing ap_clients row
-async function dbSaveProducts(client) {
-  if (!DB._ready) { showPersistToast('⚠ DB not connected'); return; }
-  const slug = clientSlug(client);
-  // r102 FIX 5 — DB.patchResult, as dbSaveClient: the user's token, and zero rows changed = failure.
-  const res  = await DB.patchResult('ap_clients', '?slug=eq.' + encodeURIComponent(slug), { data: client });
-  if(res.ok) {
-    noteWriteOk();
-    showPersistToast('✓ ' + (client.products||[]).length + ' products saved');
-    return true;
-  }
-  // r98 — this function already DETECTED its failures; what it lacked was a surface that
-  // outlives 1.8 seconds. A transient toast is the wrong place to tell someone their
-  // catalogue did not save.
-  reportWriteFailure('Product catalogue (' + (client.products||[]).length + ' products)',
-                     res.reason, res.status,
-                     (res.reason === 'norows' ? 'no ap_clients row changed' : writeFailDetail(res)) + ' | slug: ' + slug);
-  return false;
+  const t = saveBegin('client:' + slug, 'the venue record (' + ((client && client.name) || slug) + ')', slug,
+    () => { const c = clients.find(x => clientSlug(x) === slug); return c ? dbSaveClient(c) : null; });
+  return saveSend(t, () => DB.patchResult('ap_clients', '?slug=eq.' + encodeURIComponent(slug), { data: client }));
 }
 
 // ══ r102 (B3a) — SIGN-IN ═════════════════════════════════════════════════════════════════
@@ -17749,9 +17968,9 @@ function authSignedIn(session) {
   renderAuthStatus();
   // A DIFFERENT login mid-session: start clean, so nothing loaded for the previous login stays on
   // screen or rides along in the next save.
-  if (switched) { location.reload(); return; }
+  if (switched) { _saveLeaving = true; location.reload(); return; }
   // The SAME login again (its session had ended): carry on. Nothing is reloaded, so an edit refused
-  // while signed out is still in memory, and lands with the next save of that venue.
+  // while signed out is still in memory; the message at the top still lists it, and Retry sends it (r108).
   if (!_authBooted) { _authBooted = true; dbLoadAll(); }
 }
 
@@ -18018,9 +18237,11 @@ function renderAuthStatus() {
 }
 
 async function authSignOut() {
-  if (_dbSaveFail && !confirm('A change has NOT been saved (' + (_dbSaveFail.what || 'see the red banner')
-      + ').\n\nSigning out reloads the page, and that change is then lost. Sign out anyway?')) return false;
+  if ((saveHasUnsaved() || saveBusy() || clientInfoDirty())
+      && !confirm('Not everything is saved.\n\n' + saveUnsavedLines().map(l => '• ' + l + '\n').join('')
+        + '\nSigning out reloads the page, and those changes are then lost. Sign out anyway?')) return false;
   _authSigningOut = true;
+  _saveLeaving = true;
   if (_sb) {
     // scope 'local' = this browser only: a phone or another computer stays signed in. In 2.118.0
     // supabase-js removes the stored login even when its logout request fails (read in the bundle).
@@ -18252,34 +18473,349 @@ function deliveriesForSession(c, sess) {
 // return value was discarded. This is the finalise / rollover / amend persistence path, so a
 // silent failure here loses a whole counted period while the UI shows it as saved.
 async function dbSaveSession(client, session) {
-  if (!DB._ready) return false;
-  const res = await DB.upsertResult('ap_audit_sessions', {
-    client_slug: clientSlug(client),
-    session_id:  session.id,
-    data:        session,
+  const slug = clientSlug(client), id = session.id;
+  const t = saveBegin('session:' + id, 'the period “' + (session.label || id) + '”', slug, () => {
+    const c = clients.find(x => clientSlug(x) === slug);
+    const s = c && (c.auditSessions || []).find(x => x && x.id === id);
+    return s ? dbSaveSession(c, s) : null;
   });
-  if (!res.ok) {
-    reportWriteFailure('Audit period "' + ((session && (session.label || session.id)) || '?') + '"',
-                       res.reason, res.status, '');
-    return false;
+  return saveSend(t, () => DB.upsertResult('ap_audit_sessions', { client_slug: slug, session_id: id, data: session }));
+}
+
+// Save batches: the whole list is ONE row, so it is never sent unless the stored list was read first.
+async function dbSaveBatches() {
+  if (!_batchesLoaded) { alert(batchesNotLoadedText('Cocktail batches')); return false; }
+  const t = saveBegin('batches', 'the cocktail batches', '', () => dbSaveBatches());
+  return saveSend(t, () => DB.upsertResult('ap_batches', { id: 1, data: batches }));
+}
+
+// ══ r108 (pre-invite job 2) — "SAVED" MEANS EVERY PART OF IT LANDED ═══════════════════════════
+// One click often sends several saves (a period, the venue record, the shared product list). Until r108
+// each reported for itself: "✓" came up when ONE landed, or before any had, and any later save that
+// landed cleared the red banner of one that had not. Now:
+//   • saveAndReport(what, issue, onSaved, onNotSaved) wraps every action that saves. onSaved (the ✓) runs
+//     only when EVERY save started inside `issue` has landed, at the first try or by a later Retry.
+//     onNotSaved(kind) runs when it did not: 'retry' (kept, can be sent again) or 'refused'.
+//   • dbSaveClient / dbSaveSession / dbSaveBatches / addToMasterCatalogue register each request with
+//     saveBegin and settle it with saveEnd. Every request carries the WHOLE stored object, so a later
+//     save of the same thing that lands also covers an earlier one that did not, and nothing else does.
+//   • REFUSED (403, or a write that changed no row): the message stays until dismissed, and the venue is
+//     read back from the database, so the screen shows what is really stored.
+//   • NO CONNECTION, a server error, or signed out: the change stays on screen, and Retry sends it again.
+let _saveAction   = null;        // the action whose `issue` is running right now
+let _saveActions  = [];          // actions not finished yet: { what, parts, onSaved, onNotSaved, … }
+const _saveItems  = new Map();   // key → { seq, landed, inflight, failed, label, slug, resend }
+let _saveNotes    = [];          // messages that stay until dismissed: { text, tone }
+const _saveRestore = new Set();  // what must be read back after a refusal: a venue slug, 'batches', 'master:<slug>'
+let _saveRetrying = false;       // Retry is sending: its requests belong to the actions already waiting
+let _saveLeaving  = false;       // the user chose to discard, so the closing-the-tab warning stands down
+let _isOwner      = null;        // true / false from ap_profiles; null = not known, treated as "not the owner"
+let _batchesLoaded = false;      // the batch list was really read; without it a save would replace the stored list
+let _loadedOk     = false;       // ap_clients answered: "no venues" is then a fact, not a failed load
+let _loadFail     = { periods: null, batches: null };
+
+const NO_ACCESS_TEXT  = 'Your login doesn’t have access to change this. Ask the owner.';
+const NO_VENUES_TEXT  = 'You’re signed in, but no venue is assigned to this login. Ask the owner.';
+const ROLLED_NO_BACKUP_TEXT = 'Period closed. Ask the owner to download a backup.';
+function masterNoteText(venue) {
+  return 'Saved for ' + venue + '. The shared product list was not changed: only the owner can change it.';
+}
+
+async function refreshOwnerFlag() {
+  const own = await authCheckOwner();
+  _isOwner = own.reason === 'ok' ? own.owner : null;
+  return _isOwner;
+}
+
+function saveAndReport(what, issue, onSaved, onNotSaved) {
+  const outer = _saveAction;
+  const a = outer || { what: what, parts: new Map(), onSaved: [], onNotSaved: [], open: 0, told: '', venue: '' };
+  if (!outer) a.done = new Promise(r => { a.resolve = r; });
+  a.open++;
+  _saveAction = a;
+  try {
+    issue(a);
+    if (onSaved)    a.onSaved.push(onSaved);
+    if (onNotSaved) a.onNotSaved.push(onNotSaved);
+  } finally {
+    a.open--;
+    _saveAction = outer;
+    if (!outer) { _saveActions.push(a); saveSettle(); }
   }
-  noteWriteOk();
+  return a.done;
+}
+
+// A request is about to go out. Synchronous, so it joins the action whose `issue` is running.
+function saveBegin(key, label, slug, resend) {
+  let it = _saveItems.get(key);
+  if (!it) { it = { key: key, seq: 0, landed: 0, inflight: 0, failed: null }; _saveItems.set(key, it); }
+  it.label = label; it.slug = slug; it.resend = resend;
+  const n = ++it.seq;
+  it.inflight++;
+  if (_saveAction) _saveAction.parts.set(key, { n: n, label: label, refused: null });
+  else if (!_saveRetrying) {
+    const a = { what: label, parts: new Map([[key, { n: n, label: label, refused: null }]]), open: 0, told: '', venue: '',
+                onSaved: [() => showPersistToast('✓ Saved')], onNotSaved: [], resolve() {} };
+    _saveActions.push(a);
+  }
+  return { it: it, n: n };
+}
+
+// One request at a time for each stored thing, in order: two in flight could land in either order, and the
+// older would then overwrite the newer. One that a newer save has already replaced is not sent at all,
+// since the newer one carries everything (null = not sent).
+async function saveSend(t, request) {
+  const it = t.it, before = it.tail;
+  let release;
+  it.tail = new Promise(r => { release = r; });
+  try {
+    if (before) await before;
+    if (before && t.n !== it.seq) { it.inflight--; saveSettle(); return null; }
+    const res = await request();
+    saveEnd(t, res);
+    return res.ok;
+  } finally { release(); }
+}
+
+function saveIsRefused(res) { return res.reason === 'norows' || (res.reason === 'http' && res.status === 403); }
+
+function saveEnd(t, res) {
+  const it = t.it;
+  it.inflight--;
+  if (res.ok) {
+    if (t.n > it.landed) it.landed = t.n;
+    if (it.failed && it.failed.n <= t.n) it.failed = null;
+    _dbDown = false;
+  } else {
+    console.error('[AuditPro] r98 — WRITE DID NOT LAND:', it.label, '—', res.reason, res.status || '', writeFailDetail(res));
+    // Only the newest attempt counts: one that a later save has already replaced says nothing about it.
+    if (t.n === it.seq) it.failed = { n: t.n, reason: res.reason, status: res.status || 0, refused: saveIsRefused(res) };
+    if (res.reason === 'unreachable') _dbDown = { reason: 'unreachable', status: 0, at: Date.now() };
+  }
+  saveSettle();
+}
+
+// Finish every action whose saves have all been answered.
+function saveSettle() {
+  const waiting = [], calls = [];
+  _saveActions.forEach(a => {
+    if (a.open) { waiting.push(a); return; }
+    const landed = [], refused = [], failed = [];
+    let pending = false;
+    a.parts.forEach((p, key) => {
+      const it = _saveItems.get(key);
+      if (!p.refused && it.failed && it.failed.refused && it.failed.n >= p.n && it.landed < p.n) p.refused = it.failed;
+      if (it.landed >= p.n) landed.push(p);
+      else if (p.refused && key.startsWith('master:')) { a.masterNote = true; _saveRestore.add(key); }
+      else if (p.refused) { refused.push(p); _saveRestore.add(it.slug || key); }
+      else if (it.failed && it.failed.n >= p.n) failed.push(p);
+      else pending = true;
+    });
+    if (pending) { waiting.push(a); return; }
+    if (!refused.length && !failed.length) {
+      if (a.masterNote) calls.push(() => saveNote(masterNoteText(a.venue || 'this venue'), 'info'));
+      a.onSaved.forEach(f => calls.push(f));
+      a.resolve(true);
+      return;
+    }
+    if (refused.length) {
+      const names = l => l.map(p => p.label).join(', ');
+      const bad = refused.concat(failed);
+      calls.push(() => saveNote((landed.length
+        ? 'Only part of this was saved. Saved: ' + names(landed) + '. Not saved: ' + names(bad) + '. '
+        : 'Not saved: ' + a.what + '. ') + NO_ACCESS_TEXT, 'bad'));
+    } else waiting.push(a);
+    const kind = refused.length ? 'refused' : 'retry';
+    if (a.told !== kind) {
+      a.told = kind;
+      a.onNotSaved.forEach(f => calls.push(() => f(kind)));
+      calls.push(() => showPersistToast('⚠ Not saved: see the message at the top'));
+    }
+    a.resolve(false);
+  });
+  _saveActions = waiting;
+  // Every action has now seen the refusal; it is not something Retry could ever land.
+  _saveItems.forEach(it => { if (it.failed && it.failed.refused) it.failed = null; });
+  calls.forEach(f => { try { f(); } catch (e) { console.error('[AuditPro] r108 — after-save step failed:', e); } });
+  renderDbDownBanner();
+  renderDbStatus();
+  if (_saveRestore.size) saveRunRestores();
+}
+
+function saveNote(text, tone) {
+  if (!_saveNotes.some(n => n.text === text)) _saveNotes.push({ text: text, tone: tone || 'bad' });
+  renderDbDownBanner();
+}
+function saveDismissNotes() { _saveNotes = []; renderDbDownBanner(); }
+
+function saveUnsavedItems() { return [..._saveItems.values()].filter(it => it.failed); }
+function saveHasUnsaved()   { return saveUnsavedItems().length > 0; }
+function saveBusy()         { return [..._saveItems.values()].some(it => it.inflight > 0); }
+function saveUnsavedFor(slug) { return saveUnsavedItems().some(it => it.slug === slug); }
+
+function saveReasonTail(f) {
+  if (f.reason === 'unreachable') return 'No connection. Keep this page open and press Retry.';
+  if (f.reason === 'signedout')   return 'You were signed out. Keep this page open, sign in, then press Retry.';
+  if (f.reason === 'notready')    return 'The app is not connected to a database.';
+  return 'The database returned an error (' + (f.status || f.reason) + '). Press Retry.';
+}
+// One line per action that is still waiting to be sent again.
+function saveUnsavedLines() {
+  const lines = [], covered = new Set();
+  _saveActions.forEach(a => {
+    const saved = [], bad = [];
+    let f = null;
+    a.parts.forEach((p, key) => {
+      const it = _saveItems.get(key);
+      if (it.landed >= p.n) saved.push(p.label);
+      else if (it.failed && it.failed.n >= p.n) { bad.push(p.label); covered.add(key); f = f || it.failed; }
+    });
+    if (!bad.length) return;
+    lines.push((saved.length
+      ? 'Only part of this was saved. Saved: ' + saved.join(', ') + '. Not saved: ' + bad.join(', ') + '. '
+      : (f.reason === 'unreachable' ? 'Not saved yet: ' : 'Not saved: ') + a.what + '. ') + saveReasonTail(f));
+  });
+  saveUnsavedItems().forEach(it => {
+    if (!covered.has(it.key)) lines.push('Not saved: ' + it.label + '. ' + saveReasonTail(it.failed));
+  });
+  return [...new Set(lines)];
+}
+
+// Retry sends again exactly what did not land, as it stands now. It never reloads over unsaved work.
+async function saveRetry() {
+  const items = saveUnsavedItems().filter(it => !it.inflight);
+  const sends = [];
+  _saveRetrying = true;
+  try { items.forEach(it => { const p = it.resend(); if (p) sends.push(p); else it.failed = null; }); }
+  finally { _saveRetrying = false; }
+  await Promise.all(sends);
+  await saveRunRestores();
+  saveSettle();
+}
+
+function saveDiscardAndReload() {
+  const lines = saveUnsavedLines();
+  if (lines.length && !confirm('Discard the changes that are not saved, and reload?\n\n' + lines.map(l => '• ' + l).join('\n')
+      + '\n\nThey will be lost.')) return false;
+  _saveLeaving = true;
+  location.reload();
   return true;
 }
 
-// Save batches
-async function dbSaveBatches() {
-  if (!DB._ready) return false;
-  const res = await DB.upsertResult('ap_batches', { id: 1, data: batches });
-  if (!res.ok) { reportWriteFailure('Cocktail batches', res.reason, res.status, ''); return false; }
-  noteWriteOk();
+function saveBeforeUnload(e) {
+  if (_saveLeaving || !(saveHasUnsaved() || saveBusy() || clientInfoDirty())) return undefined;
+  e.preventDefault();
+  e.returnValue = '';
+  return '';
+}
+window.addEventListener('beforeunload', saveBeforeUnload);
+
+// ── after a refusal: put back what the database holds ─────────────────────────────────────────
+let _saveRestoring = null, _saveRestoreAgain = false;
+function saveRunRestores() {
+  if (_saveRestoring) _saveRestoreAgain = true;   // a second refusal landed while reading back: look once more
+  else {
+    _saveRestoreAgain = false;
+    _saveRestoring = (async () => {
+      for (const key of [..._saveRestore]) {
+        const mine = it => it.slug === key || it.key === key;
+        if ([..._saveItems.values()].some(it => mine(it) && (it.inflight || it.failed))) continue;   // later: it would wipe those
+        const done = key === 'batches' ? await restoreBatches()
+                   : key.startsWith('master:') ? await restoreMasterRow(key.slice(7)) : await restoreVenue(key);
+        if (done) _saveRestore.delete(key);
+      }
+    })().catch(e => console.error('[AuditPro] r108 — reading back after a refusal failed:', e))
+        .then(() => { _saveRestoring = null; if (_saveRestoreAgain && _saveRestore.size) return saveRunRestores(); renderDbDownBanner(); });
+  }
+  return _saveRestoring;
+}
+function saveRestoreFailed(name) {
+  saveNote(name + ' could not be read back from the database, so this screen may still show the change that was '
+    + 'not saved. Press Discard and reload.', 'bad');
+  return false;
+}
+
+async function restoreMasterRow(slug) {
+  const res = await DB.getResult('ap_master_products', '?slug=eq.' + encodeURIComponent(slug));
+  if (!res.ok) return saveRestoreFailed('The shared product list');
+  const at  = masterProducts.findIndex(p => masterSlug(p.n || p.name || '') === slug);
+  const row = res.rows.length ? res.rows[0].data : null;
+  if (at >= 0) { if (row) masterProducts[at] = row; else masterProducts.splice(at, 1); }
+  mergeMasterDensity(clients);
   return true;
 }
+
+async function restoreBatches() {
+  const res = await DB.getResult('ap_batches', '?id=eq.1');
+  if (!res.ok) return saveRestoreFailed('The cocktail batches');
+  batches = (res.rows.length && res.rows[0].data) || [];
+  renderBatches();
+  return true;
+}
+
+// The venue object is refilled IN PLACE, so everything already holding it keeps the right one.
+async function restoreVenue(slug) {
+  const c = clients.find(x => clientSlug(x) === slug);
+  if (!c) return true;
+  const q = encodeURIComponent(slug);
+  const [cr, sr] = await Promise.all([DB.getResult('ap_clients', '?slug=eq.' + q),
+                                      DB.getResult('ap_audit_sessions', '?client_slug=eq.' + q)]);
+  if (!cr.ok || !sr.ok) return saveRestoreFailed(c.name || 'The venue');
+  if ([..._saveItems.values()].some(it => it.slug === slug && (it.inflight || it.failed))) return false;   // edited meanwhile
+  if (!cr.rows.length) { removeVenueFromScreen(c); return true; }   // this login can no longer see it
+  const fresh = cr.rows[0].data;
+  if (!fresh.auditSessions) fresh.auditSessions = [];
+  sr.rows.forEach(row => {
+    const at = fresh.auditSessions.findIndex(s => s.id === row.session_id);
+    if (at >= 0) fresh.auditSessions[at] = row.data; else fresh.auditSessions.push(row.data);
+  });
+  Object.keys(c).forEach(k => { delete c[k]; });
+  Object.assign(c, fresh);
+  backfillAndSortSessions(c);
+  mergeMasterDensity([c]);
+  renderOverview();
+  if (activeClient === c) {
+    // Open forms point at rows by position, and the rows have just been replaced.
+    document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
+    ['invoice-edit-overlay', 'invoice-view-overlay', 'invoice-remove-overlay'].forEach(id => document.getElementById(id)?.remove());
+    prodEditIdx = -1;
+    _amendClosingTarget = null;
+    if (viewedPeriodId && !c.auditSessions.some(s => s.id === viewedPeriodId)) viewedPeriodId = null;
+    updateAuditPeriodCtx(c);
+    salesLoaded = false;
+    window._importedSalesRows = null;
+    rehydrateSalesFromSession();
+    const page = document.querySelector('.page.active')?.id?.replace('page-', '');
+    if (page && page !== 'overview') renderPage(page);
+  }
+  return true;
+}
+
+// ap_master_products is the single source of truth for density, and density is the ONLY field the master
+// overrides in a venue. Shared by the load (r18) and by restoreVenue. Returns how many it changed.
+function mergeMasterDensity(list) {
+  const bySlug = {};
+  masterProducts.forEach(mp => {
+    const s = masterSlug(mp.n||mp.name||'');
+    if(s && mp.density != null && mp.density !== '') bySlug[s] = mp.density;
+  });
+  let n = 0;
+  list.forEach(c => {
+    (c.products||[]).forEach(p => {
+      const md = bySlug[masterSlug(p.n||p.name||'')];
+      if(md != null && String(p.density) !== String(md)) { p.density = md; n++; }
+    });
+  });
+  return n;
+}
+
 
 // Load everything from Supabase on startup
 function purgeGhostPurchases() {
   // Only remove session.purchases whose invoiceRef doesn't exist in c.deliveries at all.
   // Keep entries for active invoices even if delivery lines are empty (used as fallback).
+  // Returns how many periods it changed (and saved).
+  let cleared = 0;
   clients.forEach(c => {
     const activeRefs = new Set((c.deliveries||[]).map(d=>d.r).filter(Boolean));
     (c.auditSessions||[]).forEach(sess => {
@@ -18299,10 +18835,20 @@ function purgeGhostPurchases() {
         }
       });
       if (sessionDirty) {
-        dbSaveSession(c, sess).catch(e => console.error('[AuditPro] purge save failed:', e));
+        dbSaveSession(c, sess);
+        cleared++;
       }
     });
   });
+  return cleared;
+}
+// The Variance page's button.
+function clearGhostPurchasesNow() {
+  if (refuseWriteBackendDown('Clearing ghost purchases')) return;
+  let n = 0;
+  saveAndReport('Clearing ghost purchases', () => { n = purgeGhostPurchases(); },
+    () => showPersistToast(n ? '✓ Ghost purchases cleared' : 'No ghost purchases found'));
+  renderVarTable();
 }
 
 async function dbLoadAll() {
@@ -18310,10 +18856,15 @@ async function dbLoadAll() {
   // r102 — nothing is read until someone is signed in. sbFetch would refuse every read anyway; this
   // stops a "Loading your data…" banner flashing up for a load that cannot happen.
   if (authIsSignedOut()) { renderDbDownBanner(); return false; }
+  // r108 — a load replaces everything in memory, so it never runs over a change that is not stored yet.
+  if (saveHasUnsaved() || saveBusy()) {
+    showPersistToast('Not reloaded: a change is not saved yet');
+    return false;
+  }
   showLoadingBanner(true);
   try {
     // Load master product catalogue first
-    const masterRes = await DB.getResult('ap_master_products', '?order=id.asc');
+    const [masterRes] = await Promise.all([DB.getResult('ap_master_products', '?order=id.asc'), refreshOwnerFlag()]);
     const dbMaster  = masterRes.ok ? masterRes.rows : null;
     if(dbMaster && dbMaster.length) {
       masterProducts = dbMaster.map(r=>r.data).filter(Boolean);
@@ -18346,6 +18897,7 @@ async function dbLoadAll() {
     }
     // The server answered — reachability is proven, whatever the row count.
     _dbDown = false;
+    _loadedOk = true;
     console.log('[AuditPro] Supabase REACHABLE — ap_clients answered with '
       + (clientsRes.rows ? clientsRes.rows.length : 0) + ' row(s).');
     const dbClients = clientsRes.rows;
@@ -18367,22 +18919,7 @@ async function dbLoadAll() {
     // density. Override each venue product's density from its matching master row (matched
     // by slug, the same key the DB upserts on). Venue-specific fields — counts, stock,
     // prices, par — are left untouched; only `density` is reconciled from master.
-    const masterDensityBySlug = {};
-    masterProducts.forEach(mp => {
-      const s = masterSlug(mp.n||mp.name||'');
-      if(s && mp.density != null && mp.density !== '') masterDensityBySlug[s] = mp.density;
-    });
-    let densityMerged = 0;
-    clients.forEach(c => {
-      (c.products||[]).forEach(p => {
-        const s = masterSlug(p.n||p.name||'');
-        const md = masterDensityBySlug[s];
-        if(md != null && String(p.density) !== String(md)) {
-          p.density = md;
-          densityMerged++;
-        }
-      });
-    });
+    const densityMerged = mergeMasterDensity(clients);
     console.log('[AuditPro] Density merge — ' + densityMerged + ' products updated from master.');
 
     // Load audit sessions per client.
@@ -18396,9 +18933,8 @@ async function dbLoadAll() {
       console.error('[AuditPro] PARTIAL LOAD — ap_audit_sessions did not answer ('
         + sessionsRes.reason + (sessionsRes.status ? ' ' + sessionsRes.status : '')
         + '). Audit periods may be MISSING from this view — do not recount on this basis.');
-      _dbSaveFail = { what: 'audit periods could not be loaded', reason: sessionsRes.reason,
-                      status: sessionsRes.status, at: Date.now() };
     }
+    _loadFail.periods = sessionsRes.ok ? null : { reason: sessionsRes.reason, status: sessionsRes.status };
     const dbSessions = sessionsRes.ok ? sessionsRes.rows : null;
     if (dbSessions && dbSessions.length) {
       dbSessions.forEach(row => {
@@ -18424,9 +18960,10 @@ async function dbLoadAll() {
     clients.forEach(c => {
       const changed = backfillAndSortSessions(c);
       if (changed) {
-        dbSaveClient(c).catch(e => console.error('[AuditPro] seq backfill save (client):', e));
-        (c.auditSessions || []).forEach(s =>
-          dbSaveSession(c, s).catch(e => console.error('[AuditPro] seq backfill save (session):', e)));
+        saveAndReport('Period order for ' + (c.name || clientSlug(c)), () => {
+          dbSaveClient(c);
+          (c.auditSessions || []).forEach(s => dbSaveSession(c, s));
+        });
       }
     });
 
@@ -18436,6 +18973,9 @@ async function dbLoadAll() {
     if (dbBatches && dbBatches.length && dbBatches[0].data) {
       batches = dbBatches[0].data;
     }
+    _batchesLoaded    = batchesRes.ok;   // r108 — a list that did not load must never be saved over the stored one
+    _loadFail.batches = batchesRes.ok ? null : { reason: batchesRes.reason, status: batchesRes.status };
+    renderBatches();
 
     // r98 — the log now states what was VERIFIED, not merely what the array ended up at.
     // "clients: 0" on its own was true during the outage and told the user nothing.
@@ -18455,7 +18995,7 @@ async function dbLoadAll() {
       if(realClient) selectClientOnly(realClient.id);
     }
     // Purge ghost session.purchases whose invoiceRef no longer exists in deliveries
-    purgeGhostPurchases();
+    saveAndReport('Clearing ghost purchases', () => purgeGhostPurchases());
     // Re-render current page with fresh data
     const curPage = document.querySelector('.page.active')?.id?.replace('page-','');
     if(curPage && curPage !== 'overview' && activeClient) renderPage(curPage);
@@ -18521,7 +19061,6 @@ function showLoadingBanner(show) {
 // control is what stops this becoming a false alarm — and a false alarm is how r97's
 // `needsInfoAlert` became wallpaper.
 let _dbDown      = null;   // null = nothing attempted yet · false = verified reachable · object = failed
-let _dbSaveFail  = null;   // last WRITE that did not land: { what, reason, status, at }
 
 // TRUE only when a real attempt failed to reach the server.
 function dbIsDown() { return !!_dbDown; }
@@ -18555,65 +19094,71 @@ function dbDownShort() {
 function renderDbDownBanner() {
   let b = document.getElementById('db-down-banner');
   const signedOut = authIsSignedOut();   // r102 — the signed-out state uses this same banner
-  const show = signedOut || dbIsDown() || !!_dbSaveFail;
-  if (!show) { if (b) b.remove(); return; }
+  // r108 — unsaved work first, then the messages that stay until dismissed, then what did not load.
+  const unsaved = saveUnsavedLines();
+  const loads   = [];
+  if (_loadFail.periods) loads.push('Audit periods could not be loaded, so some may be missing here. Do not recount: press Retry.');
+  if (_loadFail.batches) loads.push('The cocktail batches could not be loaded, so they can’t be changed yet. Press Retry.');
+  const show = signedOut || dbIsDown() || unsaved.length || loads.length || _saveNotes.length;
+  if (!show) { if (b) b.remove(); renderUploadFailBanner(); return; }
   if (!b) {
     b = document.createElement('div');
     b.id = 'db-down-banner';
-    b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:10000;background:rgba(240,80,80,0.16);'
-      + 'border-bottom:1px solid rgba(240,80,80,0.45);padding:10px 20px;font-size:13px;color:#ffb4b4;'
-      + 'font-weight:600;display:flex;align-items:center;gap:14px;justify-content:center;flex-wrap:wrap;';
     document.body.appendChild(b);
   }
-  // r102 FIX 4 — SIGNED OUT outranks everything: until someone signs in, nothing is sent at all, so
-  // neither "unreachable" nor "a save failed" would be the true reason.
-  if (signedOut) {
-    b.innerHTML = '<span style="max-width:900px;line-height:1.45;">⚠ ' + signedOutShort()
-      + (_dbSaveFail && _dbSaveFail.what ? ' A change was NOT saved (' + rptEsc(String(_dbSaveFail.what)) + ').' : '')
-      + '</span>'
-      + '<button onclick="showSignInScreen()" style="padding:5px 14px;border-radius:6px;background:rgba(240,80,80,0.22);'
-      + 'border:1px solid rgba(240,80,80,0.5);color:#ffd4d4;font-size:12px;font-weight:700;cursor:pointer;">Sign in</button>';
-    return;
+  const calm = !signedOut && !dbIsDown() && !unsaved.length && !loads.length && _saveNotes.every(n => n.tone === 'info');
+  b.setAttribute('role', 'alert');
+  b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:10000;padding:10px 20px;font-size:13px;font-weight:600;'
+    + 'display:flex;align-items:center;gap:14px;justify-content:center;flex-wrap:wrap;'
+    + (calm ? 'background:#2b2616;border-bottom:1px solid rgba(240,192,64,0.45);color:#f3dfa6;'
+            : 'background:#3a1b1f;border-bottom:1px solid rgba(240,80,80,0.45);color:#ffb4b4;');
+  // Signed out outranks "unreachable": until someone signs in, nothing is sent at all.
+  const lines = [];
+  if (signedOut) lines.push(signedOutShort());
+  else if (dbIsDown() && !unsaved.length) lines.push(dbDownShort() + ' This is NOT an empty account — the database could not be reached.');
+  lines.push(...unsaved, ..._saveNotes.map(n => n.text), ...loads);
+  const shown = lines.slice(0, 6);
+  if (lines.length > 6) shown.push('…and ' + (lines.length - 6) + ' more.');
+  const btn = (on, label, strong) => '<button onclick="' + on + '" style="padding:5px 14px;border-radius:6px;cursor:pointer;font-size:12px;'
+    + 'border:1px solid currentColor;color:inherit;' + (strong ? 'background:rgba(255,255,255,0.12);font-weight:700;' : 'background:transparent;font-weight:600;')
+    + '">' + label + '</button>';
+  const broken = _saveRestore.size > 0 && !_saveRestoring;   // a refusal whose stored version could not be read back
+  b.innerHTML = '<div style="max-width:900px;line-height:1.45;max-height:40vh;overflow:auto;">'
+    + shown.map(t => '<div>⚠ ' + rptEsc(t) + '</div>').join('') + '</div>'
+    + (signedOut ? btn('showSignInScreen()', 'Sign in', true)
+       : (unsaved.length || loads.length || dbIsDown() || broken) ? btn('dbRetryConnect()', '↺ Retry', true) : '')
+    + (unsaved.length || broken ? btn('saveDiscardAndReload()', 'Discard and reload') : '')
+    + (!signedOut && dbIsDown() && !unsaved.length ? btn("alert(dbDownText(''))", 'What does this mean?') : '')
+    + (_saveNotes.length && !unsaved.length && !broken ? btn('saveDismissNotes()', 'Dismiss') : '');
+  renderUploadFailBanner();   // it sits below this one, whose height has just changed
+}
+
+// Retry. r108: with changes that are not stored, it SENDS THEM AGAIN and reloads nothing (until r108 it
+// reloaded, which threw them away and cleared the banner). Only with nothing unsaved is it a reload.
+async function dbRetryConnect() {
+  if (saveHasUnsaved() || _saveRestore.size) {
+    await saveRetry();
+    if (saveHasUnsaved() || _saveRestore.size) return false;
+    if (!dbIsDown() && !_loadFail.periods && !_loadFail.batches) return true;
   }
-  const msg = dbIsDown()
-    ? '⚠ ' + dbDownShort() + ' This is NOT an empty account — the database could not be reached.'
-    : '⚠ A save did NOT reach the database'
-      + (_dbSaveFail && _dbSaveFail.what ? ' (' + rptEsc(String(_dbSaveFail.what)) + ')' : '')
-      + ' — your most recent change is not stored.';
-  b.innerHTML = '<span style="max-width:900px;line-height:1.45;">' + msg + '</span>'
-    + '<button onclick="dbRetryConnect()" style="padding:5px 14px;border-radius:6px;background:rgba(240,80,80,0.22);'
-    + 'border:1px solid rgba(240,80,80,0.5);color:#ffd4d4;font-size:12px;font-weight:700;cursor:pointer;">↺ Retry</button>'
-    + '<button onclick="alert(dbDownText(\'\'))" style="padding:5px 14px;border-radius:6px;background:transparent;'
-    + 'border:1px solid rgba(240,80,80,0.4);color:#ffd4d4;font-size:12px;font-weight:600;cursor:pointer;">What does this mean?</button>';
+  return dbLoadAll();
 }
 
-// Retry is READ-ONLY — it re-runs the load and nothing else, so it is always safe to press.
-function dbRetryConnect() {
-  _dbSaveFail = null;
-  renderDbDownBanner();
-  dbLoadAll();
-}
-
-// A write reached the server. Reachability is therefore proven — clear both states.
+// A write reached the server, so it is reachable. It says nothing about any OTHER write (r108).
 function noteWriteOk() {
   _dbDown = false;
-  _dbSaveFail = null;
   renderDbDownBanner();
   renderDbStatus();
 }
 
-// ── FIX 4 — a write that did not land is LOUD. A failed save during a count is worse than
-// a failed read: the user believes the work is stored and moves on.
+// ── FIX 4 — a write that did not land is LOUD. r108: for the two writes outside the ledger (New venue and
+// Delete venue, which wait for their answer and explain it in a box). The message stays until dismissed.
 function reportWriteFailure(what, reason, status, detail) {
-  _dbSaveFail = { what: what, reason: reason, status: status || 0, at: Date.now() };
-  // 'unreachable' is a reachability fact and must gate further writes. An 'http' failure
-  // means the server IS alive and rejected this request — loud, but not a reachability
-  // claim, so it must NOT flip _dbDown or it would refuse writes that could still succeed.
   if (reason === 'unreachable') _dbDown = { reason: 'unreachable', status: 0, at: Date.now() };
   console.error('[AuditPro] r98 — WRITE DID NOT LAND:', what, '—', reason, status || '', detail || '');
-  renderDbDownBanner();
+  saveNote('Not saved: ' + what + '. ' + (saveIsRefused({ reason: reason, status: status }) ? NO_ACCESS_TEXT
+    : 'Nothing was changed: ' + writeFailReasonText({ reason: reason, status: status }) + '.'), 'bad');
   renderDbStatus();
-  showPersistToast('⚠ NOT saved — see the red banner');
 }
 
 // ── FIX 3 — the ONE refusal for a write attempted while the database is unreachable.
@@ -18926,7 +19471,8 @@ async function runBackupExport(opts) {
     const own = await authCheckOwner();
     if (!own.owner) {
       console.error('[AuditPro] r102 — BACKUP REFUSED (not confirmed as the owner):', own.reason, own.status || '');
-      if (!o.silent) {
+      if (trigger === 'rollover' && own.reason === 'ok') saveNote(ROLLED_NO_BACKUP_TEXT, 'info');
+      else if (!o.silent) {
         alert('BACKUP NOT WRITTEN\n\n' + ownerRefuseText('Downloading a backup', own)
           + (trigger === 'rollover' ? '\n\nTHE ROLLOVER ITSELF SUCCEEDED and stands.' : ''));
       }
@@ -19010,24 +19556,6 @@ async function backupSnapshotAfterRollover(client, closedSess) {
 // r102 FIX 6 — the "Wrap addClient to also persist" wrapper that sat here is gone: it sent a SECOND
 // dbSaveClient PATCH for the new venue, which matched no row either. addClient persists by itself now.
 
-// Wrap saveBatch to also persist
-const _origSaveBatch = saveBatch;
-saveBatch = function() {
-  _origSaveBatch();
-  dbSaveBatches();
-};
-
-// Wrap finaliseStocktake to persist the session
-const _origFinalise = finaliseStocktake;
-finaliseStocktake = function() {
-  _origFinalise();
-  if (activeClient && activeClient.auditSessions && activeClient.auditSessions.length) {
-    const latest = activeClient.auditSessions[activeClient.auditSessions.length - 1];
-    dbSaveSession(activeClient, latest);
-    dbSaveClient(activeClient);
-  }
-};
-
 // ── Supabase status indicator in sidebar ────────────
 function renderDbStatus() {
   const el = document.getElementById('db-status');
@@ -19067,7 +19595,7 @@ function showSupabaseSetup() {
 // Build stamp — open DevTools console (F12) and check this matches the latest
 // deploy. If it shows an older value, you're on a cached version: hard-refresh
 // with Ctrl+Shift+R (Cmd+Shift+R on Mac) to load the new build.
-const APP_VERSION = '2026-06-10-r107';
+const APP_VERSION = '2026-06-10-r108';
 console.log('%c[AuditPro] build ' + APP_VERSION, 'color:#c8f064;font-weight:700;');
 DB.init();
 renderOverview();
