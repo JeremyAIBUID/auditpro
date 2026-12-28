@@ -1866,12 +1866,21 @@ downloaded a backup):
 - `sql/p1-verify.sql` (sha256 `f7855fa2…507e`): all 10 checks ok.
 - `sql/b6-final-verify.sql` (sha256 `d53d4210…6344`): all 45 checks ok.
 - The publishable key alone: `401` on all eight tables.
-- r107 was pushed after that, the same day. Its live checks (L1–L3, step 5 below) follow the push.
+- r107 was pushed after that, the same day (`40f551b`). Its live checks (step 5 below), about 17:55 NZDT, by
+  Claude in the claude.ai chat, signed in:
+  - **L1 passed:** the desktop runs `2026-06-10-r107` (`MASTER_FIELDS` has 17 fields), and 1 Up's Products
+    still show the venue's costs (17 rows with a $ cost).
+  - **L2 passed:** LION RED (draught) opened and saved with no edits. Nothing in the console, the box closed,
+    and its row and cost were unchanged. Master's two LION RED rows (ids 72 and 5441) hold approved fields only.
+    Their `updated_at` did not change, which does NOT mean that no master save was sent: `saveProduct` sends
+    one on every edit of an existing product, and neither the app nor a trigger sets that date. The empty
+    console is the evidence that the save landed, because `addToMasterCatalogue` warns on any failure.
+  - **L3 is pending:** Jeremy's next real invoice import.
 
 Do NOT run the SQL again (its guard refuses anyway); re-check with the read-only `p1-verify.sql`. The
 removed fields are only in the backup taken before the run.
 
-**Run order** (as planned; steps 1–4 are done):
+**Run order** (as planned; all done except step 5's L3):
 1. Desktop → Finalise audit → **Download backup**, and keep the file. The removed fields live only there.
    Add no new product on the desktop between the live check below and step 2: the guard would refuse
    (harmlessly; it changes nothing).

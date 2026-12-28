@@ -69,6 +69,7 @@ Today the owner's is the only login.
 | Apps connected to the GitHub account | 21 Dec 2026 | three never-used ones removed; only Cloudflare left |
 | Two-factor sign-in on Cloudflare; Claude two-step verification (covers the Anthropic Console) | 28 Dec 2026 | on (reported by Jeremy) |
 | The master list keeps no prices or suppliers (P1) | 28 Dec 2026 | verify 10 of 10 ok; only the 17 approved fields left on all 66 products; the final verify 45 of 45 ok; the public key alone refused on all eight tables |
+| The desktop after P1 (r107) | 28 Dec 2026 | 1 Up still shows its costs; saving a product unchanged gives no warning; the invoice-import check is still to come |
 
 ## Accepted risks (decided by Jeremy)
 
@@ -90,9 +91,7 @@ Today the owner's is the only login.
 
 Everything else in the security work (B0 to B6) is done, the owner's account jobs included (28 Dec 2026).
 
-- After r107 (pushed 28 Dec 2026): 1 Up still shows its costs and suppliers; saving a product unchanged gives
-  no "Master catalogue save" warning in the console; and after the next real invoice import the master
-  sub-categories are still there.
+- After the next real invoice import on r107: the master sub-categories are still there (P1's L3).
 - On next real use: an invoice read by the AI (W4); the first real Reports AI commentary; the phone's
   next Accept & sync (B5.4); the next Close period & roll over (B5.5: the console shows no
   `WRITE DID NOT LAND`, and the new period appears in the table).
