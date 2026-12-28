@@ -6,7 +6,7 @@
 -- It is ONE read-only SELECT. It changes nothing, so it is safe to run as often as you like.
 --
 -- WHAT YOU SHOULD SEE: one row per check, plus a last row "SUMMARY".
---   Every row has ok = true, and SUMMARY reads "all 9 checks ok".
+--   Every row has ok = true, and SUMMARY reads "all 10 checks ok".
 --   Any ok = false → copy the whole result to Claude. Do not roll back on your own.
 -- =====================================================================================
 with
@@ -47,8 +47,8 @@ checks (n, check_name, expected, actual) as (
                             group by e.key) x), 'none')
   union all
   select 5, 'master still has its products',
-         'at least 60',
-         (select case when count(*) >= 60 then 'at least 60' else 'only ' || count(*) end from public.ap_master_products)
+         'at least 66',
+         (select case when count(*) >= 66 then 'at least 66' else 'only ' || count(*) end from public.ap_master_products)
   union all
   select 6, 'master rows with a density (what both apps read)',
          'all of them',
@@ -81,6 +81,14 @@ checks (n, check_name, expected, actual) as (
          coalesce((select string_agg(t.tgname, ', ' order by t.tgname collate "C")
                      from pg_trigger t join pg_class c on c.oid = t.tgrelid
                     where c.relnamespace = 'public'::regnamespace and not t.tgisinternal), 'none')
+  union all
+  -- The live check of 28 Dec 2026 counted these before P1. Fewer rows with a field = something was lost.
+  select 10, 'approved fields in fewer rows than before P1',
+         'none',
+         coalesce((select string_agg(w.k || ' ' || w.had || ' -> ' || w.has, ', ' order by w.k collate "C")
+                     from (select v.k, v.had, (select count(*) from public.ap_master_products t where t.data ? v.k) as has
+                             from (values ('barcode', 66), ('barcodes', 11), ('caseBarcode', 53), ('caseSize', 53), ('cat', 66), ('density', 66), ('fullG', 57), ('fullMl', 4), ('n', 66), ('name', 66), ('serveVol', 66), ('serves', 10), ('soldAs', 57), ('subcat', 66), ('tareG', 66), ('unitVol', 66), ('vol', 4)) v (k, had)) w
+                    where w.has < w.had), 'none')
 )
 select n, check_name, expected, actual, (actual is not distinct from expected) as ok
   from checks

@@ -42,7 +42,11 @@
 --
 -- THE GUARD refuses (changing nothing) unless the table is as B5.3 left it (RLS on, its three policies,
 -- nothing for anon or PUBLIC, INSERT,SELECT,UPDATE for authenticated), has no trigger of its own, data
--- is jsonb, every row's data is a JSON object, and the P1 function does not exist yet.
+-- is jsonb, every row's data is a JSON object, and the P1 function does not exist yet. It also refuses
+-- unless master holds what the live check of 28 Dec 2026 found: at least 66 rows, and each field in
+-- exactly as many rows as then. (So do not add products on the desktop between that check and this
+-- run. Editing a price in a venue does not matter.) A master with nothing left to remove is accepted,
+-- so P1 can be run again after its rollback.
 -- =====================================================================================
 
 begin;
@@ -65,6 +69,10 @@ declare
   v_trg     text;
   v_type    text;
   v_bad     bigint;
+  v_rows    bigint;
+  v_extra   bigint;
+  v_found   text;
+  v_want    text := '_userAdded 4, barcode 66, barcodes 11, caseBarcode 53, caseSize 53, cat 66, cost 57, costHistory 53, costPrice 57, costPriceExGST 53, density 66, fullG 57, fullMl 4, idealGP 57, lastCount 4, n 66, name 66, par 56, parunit 56, pc 57, pcv 57, sell 57, sellPrice 57, serveVol 66, serves 10, soldAs 57, subcat 66, supplier 53, supplierCode 53, tareG 66, unitVol 66, vol 4';
 begin
   if to_regprocedure('private.ap_master_products_approved_only()') is not null then
     raise exception 'P1 NOT APPLIED: private.ap_master_products_approved_only() exists, so P1 has probably been run already. Nothing was changed. Run sql/p1-verify.sql to check.';
@@ -112,6 +120,19 @@ begin
   if v_bad > 0 then
     raise exception 'P1 NOT APPLIED: % master row(s) hold something other than a JSON object. Nothing was changed. Send this message to Claude.', v_bad;
   end if;
+  select count(*) into v_rows from public.ap_master_products;
+  if v_rows < 66 then
+    raise exception 'P1 NOT APPLIED: master has % rows; the live check of 28 Dec 2026 found 66, and nothing deletes them. Nothing was changed. Send this message to Claude.', v_rows;
+  end if;
+  select string_agg(x.key || ' ' || x.n, ', ' order by x.key collate "C"),
+         count(*) filter (where x.key <> all (array['n', 'name', 'cat', 'subcat', 'barcode', 'barcodes', 'caseBarcode', 'unitVol', 'vol',
+                               'fullMl', 'serveVol', 'serves', 'tareG', 'fullG', 'density', 'soldAs', 'caseSize']))
+    into v_found, v_extra
+    from (select e.key, count(*) as n
+            from public.ap_master_products t cross join lateral jsonb_each(t.data) e group by e.key) x;
+  if v_extra > 0 and v_found is distinct from v_want then
+    raise exception 'P1 NOT APPLIED: the fields in master are not what the live check of 28 Dec 2026 found (a product added since then would do this). Expected: %. Found: %. Nothing was changed. Send this message to Claude.', v_want, v_found;
+  end if;
 end
 $guard$;
 
@@ -123,8 +144,10 @@ select set_config('p1.before', (
                           'fullMl', 'serveVol', 'serves', 'tareG', 'fullG', 'density', 'soldAs', 'caseSize']))), E'\n' order by t.id), ''))
            from public.ap_master_products t), false),
        set_config('p1.removed', coalesce((
-         select string_agg(x.key || ' ' || x.n, ', ' order by x.key collate "C")
-           from (select e.key, count(*) as n
+         select string_agg(x.key || ' ' || x.n || '/' || x.filled, ', ' order by x.key collate "C")
+           from (select e.key, count(*) as n,
+                        count(*) filter (where case when e.key = 'costHistory' then jsonb_path_exists(e.value, '$[*] ? (@.price > 0)')
+                                                    else e.value::text not in ('0', '""', 'null', '[]', '"—"', '"$0.00"') end) as filled
                    from public.ap_master_products t cross join lateral jsonb_each(t.data) e
                   where e.key <> all (array['n', 'name', 'cat', 'subcat', 'barcode', 'barcodes', 'caseBarcode', 'unitVol', 'vol',
                           'fullMl', 'serveVol', 'serves', 'tareG', 'fullG', 'density', 'soldAs', 'caseSize'])
@@ -238,10 +261,12 @@ commit;
 notify pgrst, 'reload schema';
 
 -- ── The one result row you should see ─────────────────────────────────────────────────────────
--- Expected: result = P1 master list keeps approved fields only · rows = 66 (15 Dec 2026, or more) ·
---           fields_removed = each field that went, with how many rows had it ·
---           rows_that_had_a_price_or_supplier = any number (0 is possible) ·
---           fields_left = only names from the approved list ·
+-- Expected: result = P1 master list keeps approved fields only · rows = 66 ·
+--           fields_removed (rows that had the field / rows with a real value in it; the first number is
+--           what the guard insisted on, the second may differ a little and is only for information) =
+--             _userAdded 4/4, cost 57/16, costHistory 53/10, costPrice 57/10, costPriceExGST 53/10, idealGP 57/57, lastCount 4/0, par 56/3, parunit 56/56, pc 57/15, pcv 57/57, sell 57/12, sellPrice 57/0, supplier 53/10, supplierCode 53/0 ·
+--           rows_that_had_a_price_or_supplier = 10 to 20 or so ·
+--           fields_left = the 17 approved names ·
 --           trigger = ap_master_products_approved_only (BEFORE INSERT OR UPDATE)
 select 'P1 master list keeps approved fields only'                                          as result,
        (select count(*) from public.ap_master_products)                                     as rows,

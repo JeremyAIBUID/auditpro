@@ -1855,27 +1855,43 @@ and grants are B5.3's, untouched.
 
 **Run order** (Jeremy, or the claude.ai chat):
 1. Desktop → Finalise audit → **Download backup**, and keep the file. The removed fields live only there.
+   Add no new product on the desktop between the live check below and step 2: the guard would refuse
+   (harmlessly; it changes nothing).
 2. SQL Editor: `sql/p1-master-approved-fields.sql`. Expect "P1 master list keeps approved fields only".
-3. `sql/p1-verify.sql`: "all 9 checks ok". Then `sql/b6-final-verify.sql`: "all 45 checks ok".
+3. `sql/p1-verify.sql`: "all 10 checks ok". Then `sql/b6-final-verify.sql`: "all 45 checks ok".
 4. Push r107. Reload the desktop; the console shows `2026-06-10-r107`.
 5. Live checks: L1, the desktop loads 1 Up with its products, costs and suppliers as before. L2, open
    any product and Save unchanged: no "Master catalogue save" warning in the console, and p1-verify is
-   still 9 of 9. L3, on the next real invoice import, the master sub-categories stay.
+   still 10 of 10. L3, on the next real invoice import, the master sub-categories stay.
 
 SQL first is safe: r106 works through the trigger (tested). r107 first is safe too, but until the SQL
 runs the old rows keep their prices, and an r106 tab can still add some.
 
 **Tested** in a throwaway local Postgres 17 over the live end state (all the live SQL files, applied
 from the repo), with every app request built by the real r106 and r107 desktops and the real r105 phone:
-199/199 checks, 42 deliberately broken copies all caught. Covered: r107 and r106, with and
+206/206 checks, 46 deliberately broken copies all caught. Covered: r107 and r106, with and
 without the trigger (r106 without it leaks, so the tests can fail); three venues; new, edited, renamed,
 scanned and invoiced products; the owner, auditor, client member, no-profile and public logins; the
 real old backup's rows; each guard; the rollback and a re-run. 602 of the desktop's top-level items are
 byte-identical to r106, `computeVariances` and `calculateReportData` among them. Every older verify file
 reports the same before and after P1.
 
-**Not confirmed:** what the 66 live rows hold (not read; the SQL's result row will say which fields
-went, and how many rows had a price or a supplier). Known and left alone: the invoice import's last loop
+**What master holds now** (read-only live check, 28 Dec 2026, by the claude.ai chat; rows with the field /
+rows with a real value): 66 rows, every one with a name, category, unit volume and density.
+- To be removed: `_userAdded` 4/4, `cost` 57/16, `costHistory` 53/10 (a price above 0), `costPrice`
+  57/10, `costPriceExGST` 53/10, `idealGP` 57/57, `lastCount` 4/0, `par` 56/3, `parunit` 56/56, `pc`
+  57/15, `pcv` 57/57, `sell` 57/12, `sellPrice` 57/0, `supplier` 53/10, `supplierCode` 53/0. So real
+  costs, suppliers and sell prices ARE in master today, in about 10 to 16 rows.
+- Kept: `barcode` 66/51, `barcodes` 11/11, `caseBarcode` 53/0, `caseSize` 53/6, `cat` 66/66, `density`
+  66/66, `fullG` 57/33, `fullMl` 4/4, `n` 66/66, `name` 66/66, `serves` 10/5, `serveVol` 66/59, `soldAs`
+  57/57, `subcat` 66/50, `tareG` 66/34, `unitVol` 66/66, `vol` 4/4.
+- No field outside the two lists.
+
+The guard insists on at least 66 rows and on the first number of every field; the second is shown in the
+result, not enforced. A master with nothing left to remove is accepted (a re-run after the rollback).
+p1-verify check 10 fails if a kept field is in fewer rows than above.
+
+Known and left alone: the invoice import's last loop
 takes the category from the invoice's reading, not from the review screen.
 
 **Rollback:** `sql/p1-rollback.sql` removes the trigger and its function. It does not bring the removed
