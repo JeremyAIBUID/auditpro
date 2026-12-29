@@ -3143,7 +3143,7 @@ next job fixes the overwriting and the tare copy (Jeremy, 29 Dec 2026).
 
 ## TWO DEVICES NO LONGER OVERWRITE EACH OTHER (desktop r109, phone r109 / P3)
 
-Written and tested 29 Dec 2026, not live. Decisions, tests, hashes, run order and live checks: `docs/auth-design.md`
+Written and tested 29 Dec 2026; live 30 Dec 2026 (the SQL first, then the push). Decisions, tests, hashes, run order and live checks: `docs/auth-design.md`
 §4 "P3". Rules: `CLAUDE.md` "Two devices".
 
 **Traps met while building it:**

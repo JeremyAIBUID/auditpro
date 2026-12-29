@@ -1,9 +1,9 @@
 # Jeremyaibuild: security summary
 
-As of 28 Dec 2026. This is the short version, for the owner. The full design, every decision and every
+As of 30 Dec 2026. This is the short version, for the owner. The full design, every decision and every
 test are in `docs/auth-design.md`. To check the whole database setup in one go, run
 `sql/b6-final-verify.sql` in the Supabase SQL Editor: it changes nothing, and it should end with
-"all 47 checks ok" once P3 has run (until then checks 5, 7, 17, 19 and 29 fail). (It last ran live on 28 Dec 2026: 45 of 45 ok.)
+"all 47 checks ok". (It last ran live on 30 Dec 2026: 47 of 47 ok.)
 
 ## Who can do what
 
@@ -91,8 +91,8 @@ Today the owner's is the only login.
 
 Everything else in the security work (B0 to B6) is done, the owner's account jobs included (28 Dec 2026).
 
-- P3 (29 Dec 2026, not live): run `sql/p3-updated-at.sql`, then its verify and the final verify (which then has 47
-  checks; until P3 has run, 5 of them fail), then push r109.
+- P3 (two devices no longer overwrite each other) is live since 30 Dec 2026. Its five live checks are still to do
+  (`docs/auth-design.md` §4 "P3").
 - After the next real invoice import on r107: the master sub-categories are still there (P1's L3).
 - On next real use: an invoice read by the AI (W4); the first real Reports AI commentary; the phone's
   next Accept & sync (B5.4); the next Close period & roll over (B5.5: the console shows no
@@ -100,9 +100,8 @@ Everything else in the security work (B0 to B6) is done, the owner's account job
 
 ## Before inviting an auditor or a client
 
-Not yet. Three jobs come first (the "pre-invite gate" in `docs/auth-design.md` §4): stop two devices
-overwriting each other's changes, and one venue's product save changing another venue's tare (written and
-tested 29 Dec 2026, not live yet: "P3"); a check of the app for injected text; and decide how clients get their reports. After that, an invite is: the owner makes
+Not yet. Two jobs come first (the "pre-invite gate" in `docs/auth-design.md` §4): a check of the app for
+injected text; and decide how clients get their reports. P3's live checks should pass too. After that, an invite is: the owner makes
 the login in Supabase (Authentication → Add user), then two rows give it a role: one in `ap_profiles`
 and one in `ap_memberships` (venue and role: `auditor` or `client`). Claude writes that SQL at the time.
 
@@ -113,7 +112,7 @@ changed.
 
 | Piece | How to undo it |
 |---|---|
-| The save stamps (P3, once run) | revert the apps to r108 / r106 and reload every device first, then `sql/p3-rollback.sql` |
+| The save stamps (P3) | revert the apps to r108 / r106 and reload every device first, then `sql/p3-rollback.sql` |
 | The master list's approved fields (P1) | `sql/p1-rollback.sql`. It does not bring removed fields back: they are in the backup taken before P1 |
 | The Worker's AI limits (B6) | put back `c308c10`'s `worker/auditpro-proxi.js` (dashboard paste or the API), then check its sha256 is `155f4abe…` |
 | The Worker's login check (B4) | set `AUTH_MODE` to `report` and Deploy. Emergency only: it switches the login check off |

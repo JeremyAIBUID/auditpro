@@ -1814,16 +1814,29 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
   below; live checks 1 and 2 passed, 3 and 4 pending). Since B5.3,
   master writes are owner-only (§6 note 3, decided 15 Dec 2026), so an auditor's density or product
   edit stays in the venue's own products and never reaches master;
-- the overwrite job, with `updated_at`, the tare copied between venues, and new products added to other venues:
-  **written and tested 29 Dec 2026, not live** ("P3", below);
+- ~~the overwrite job, with `updated_at`, the tare copied between venues, and new products added to other
+  venues~~: **live 30 Dec 2026** ("P3", below: the SQL applied and verified, r109 pushed the same day; its
+  live checks 1–5 are pending);
 - an escaping/injection pass;
 - ~~make the backup owner-only~~: **done in r102** (B3a). `runBackupExport` asks `authCheckOwner()`
   before it reads a single table, and refuses anyone but the owner (ticked off 16 Dec 2026);
 - decide how clients get published reports.
 
-### P3 — two devices no longer overwrite each other (written and tested 29 Dec 2026; NOT live)
+### P3 — two devices no longer overwrite each other (live 30 Dec 2026)
 
-**Status:** committed locally as `6ccb45d`. Not pushed, and the SQL has not been run. Pre-invite job 3: desktop
+**Live:** the SQL was applied and verified 30 Dec 2026 (about 04:15 NZDT, by the claude.ai chat), and r109 was
+pushed the same day, after it.
+- Backup: Jeremy's of 28 Dec 2026, 17:02; no audit data had been entered since.
+- `sql/p3-updated-at.sql`, byte-identical to `6ccb45d`, run once: "P3 every save stamps its row", the triggers
+  `ap_audit_sessions_touch`, `ap_batches_touch`, `ap_clients_touch` and `ap_master_products_touch`, "unchanged".
+- `sql/p3-verify.sql`: all 7 checks ok. `sql/b6-final-verify.sql`: all 47 checks ok.
+- The publishable key alone: `401` on all eight tables (the claude.ai chat, and Claude Code again before the push).
+- Jeremy closed every app tab and the phone app before the push, so none should stay on r108 / r106.
+- **Pending: live checks 1–5 below.**
+
+Do NOT run the SQL again; re-check with the read-only `p3-verify.sql`.
+
+Pre-invite job 3, committed as `6ccb45d`: desktop
 r109, phone r109 and `sql/p3-updated-at.sql`. The rules for the code are in `CLAUDE.md` "Two devices".
 
 **Decided by Jeremy, 29 Dec 2026:**
@@ -1853,7 +1866,7 @@ nothing answers like a refused one, so the row is read again: same stamp = not a
 - Variance and Reports against r108: the functions behind the numbers are byte-identical, and 126,726 values over
   3 periods in 5 states had 0 differences.
 
-Not seen in a real browser, and nothing was run live.
+These tests did not include a real browser: the live checks below are the first.
 
 | File (as committed) | sha256 |
 |---|---|
@@ -1864,7 +1877,7 @@ Not seen in a real browser, and nothing was run live.
 | `sql/p3-rollback.sql` | `5828483d77e9153f315fec33cbcb2d51b18a7b548514beeebdeb2f77067b99c0` |
 | `sql/b6-final-verify.sql` | `d2b471a9801b04abd3f63f90ac8b3030c2be6fd1b2f42f83b976f9e7729faef8` |
 
-**Run order:**
+**Run order (followed 30 Dec 2026):**
 1. Desktop → Finalise audit → Download backup.
 2. SQL Editor: `sql/p3-updated-at.sql`. Success is one row, "P3 every save stamps its row".
 3. `sql/p3-verify.sql`: all 7 ok. Then `sql/b6-final-verify.sql`: all 47 ok.
