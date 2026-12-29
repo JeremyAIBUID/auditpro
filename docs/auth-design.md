@@ -1816,7 +1816,7 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
   edit stays in the venue's own products and never reaches master;
 - ~~the overwrite job, with `updated_at`, the tare copied between venues, and new products added to other
   venues~~: **live 30 Dec 2026** ("P3", below: the SQL applied and verified, r109 pushed the same day; its
-  live checks 1–5 are pending);
+  live checks 1, 2, 4 and 5 passed, 3 is pending);
 - an escaping/injection pass;
 - ~~make the backup owner-only~~: **done in r102** (B3a). `runBackupExport` asks `authCheckOwner()`
   before it reads a single table, and refuses anyone but the owner (ticked off 16 Dec 2026);
@@ -1832,7 +1832,17 @@ pushed the same day, after it.
 - `sql/p3-verify.sql`: all 7 checks ok. `sql/b6-final-verify.sql`: all 47 checks ok.
 - The publishable key alone: `401` on all eight tables (the claude.ai chat, and Claude Code again before the push).
 - Jeremy closed every app tab and the phone app before the push, so none should stay on r108 / r106.
-- **Pending: live checks 1–5 below.**
+- **Live checks 1, 2, 4 and 5 below passed 30 Dec 2026** (about 08:00–08:15 NZDT, by the claude.ai chat, in real
+  browsers). **3 is pending, Jeremy's.**
+  - 1: both desktop tabs on r109. 2: two products' par levels from two tabs, both there after a fresh load, then
+    restored. The "Combined with changes…" message was not captured.
+  - 4: the shared list filled size 1000, serve 30, tare 715 and density 0.94 for Appleton. Cancelled.
+  - 5: a pack size from the phone and a par from an already open desktop tab, both there after a fresh load, then
+    restored. The phone's `savePackSize` was called directly, so its typed prompt was not exercised.
+  - The save that matches no row logs as a red console error, though it is the normal combining path.
+  - Side effect of 2, found afterwards by replaying it on the local database: saving SCAPEGRACE CLASSIC DRY GIN
+    from the product form also turns its stored density 0.94 into 0.9467, there and on the shared list
+    (`densityMap` in `editProduct`). Not yet read back live.
 
 Do NOT run the SQL again; re-check with the read-only `p3-verify.sql`.
 

@@ -91,7 +91,8 @@ Today the owner's is the only login.
 
 Everything else in the security work (B0 to B6) is done, the owner's account jobs included (28 Dec 2026).
 
-- P3 (two devices no longer overwrite each other) is live since 30 Dec 2026. Its five live checks are still to do
+- P3 (two devices no longer overwrite each other) is live since 30 Dec 2026. Four of its five live checks passed
+  the same day; check 3 (the same product changed on two devices) is still to do
   (`docs/auth-design.md` §4 "P3").
 - After the next real invoice import on r107: the master sub-categories are still there (P1's L3).
 - On next real use: an invoice read by the AI (W4); the first real Reports AI commentary; the phone's
