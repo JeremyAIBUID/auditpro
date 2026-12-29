@@ -2379,7 +2379,8 @@
     <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.1em;color:var(--text3);margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--border);">Identity</div>
     <div class="form-group">
       <label>Product name *</label>
-      <input type="text" id="pf-name" placeholder="e.g. Jameson Irish Whiskey 700ml" oninput="updateProdPreview()">
+      <input type="text" id="pf-name" placeholder="e.g. Jameson Irish Whiskey 700ml" oninput="updateProdPreview()" onchange="prefillFromMaster()">
+      <div id="pf-prefill-note" style="display:none;font-size:11px;color:var(--text3);margin-top:6px;">Size, serve, tare and density filled in from the shared product list. Check them for this venue.</div>
     </div>
     <div class="form-row">
       <div class="form-group">
@@ -2491,7 +2492,7 @@
         </div>
         <div class="form-group" style="margin-bottom:0;">
           <label>Liquid density</label>
-          <select id="pf-density" onchange="autoCalcDesktopVessel();handleDensityCustom()">
+          <select id="pf-density" onchange="_prefill.densityTouched=true;autoCalcDesktopVessel();handleDensityCustom()">
             <option value="0.9467">Spirits (0.9467)</option>
             <option value="0.9805">Wine (0.9805)</option>
             <option value="1.014" selected>Beer (1.014)</option>
@@ -2500,11 +2501,15 @@
           </select>
           <input type="number" id="pf-density-custom" placeholder="e.g. 0.98" step="0.001" min="0.5" max="2"
             style="display:none;margin-top:6px;width:100%;background:var(--bg3);border:1px solid var(--border2);border-radius:8px;padding:7px 10px;color:var(--text);font-family:var(--font-mono);font-size:13px;outline:none;"
-            oninput="autoCalcDesktopVessel()">
+            oninput="_prefill.densityTouched=true;autoCalcDesktopVessel()">
           <div id="pf-density-note" style="display:none;font-size:11px;color:var(--text3);margin-top:6px;">Set on the shared product list — ask the owner to change it</div>
         </div>
       </div>
       <div style="font-size:11px;color:var(--text3);margin-top:8px;">Weigh an empty bottle/keg to get the tare. Leave blank to set on site during first audit.</div>
+      <label id="pf-tareshare-row" style="display:none;align-items:center;gap:7px;margin-top:10px;font-size:12px;color:var(--text2);font-weight:400;cursor:pointer;text-transform:none;letter-spacing:normal;">
+        <input type="checkbox" id="pf-tareshare" style="width:auto;margin:0;flex-shrink:0;">
+        <span>Also use this tare and full weight in my other venues</span>
+      </label>
     </div>
 
     <!-- Pricing -->
@@ -2712,7 +2717,17 @@ async function dbSaveMasterRow(slug, row) {
     return p ? dbSaveMasterRow(slug, approvedProductFields(p)) : null;
   });
   return saveSend(t, async () => {
-    const res = await DB.upsertResult('ap_master_products', { slug: slug, data: row });
+    const held = () => masterProducts.find(x => masterSlug(x.n || x.name || '') === slug);
+    const res = await saveCond({ key: 'master:' + slug, table: 'ap_master_products', col: 'slug', val: slug, row: () => ({ slug: slug, data: row }),
+      merge: async (got, base) => {
+        const r = await smResolve(x => mergeProduct(x, base, row, got.data, true));
+        row = approvedProductFields(r.v);
+        const p = held();
+        if (p) { Object.keys(p).forEach(k => { delete p[k]; }); Object.assign(p, smCopy(row)); }
+        baseSet('master:' + slug, got.updated_at, got.data);
+        mergeMasterDensity(clients);
+        showPersistToast(COMBINED_TEXT);
+      } });
     if(!res.ok) console.warn('Master catalogue save status:', res.reason, res.status || '');
     return res;
   });
@@ -2757,7 +2772,7 @@ function selectClientOnly(id) {
   activeClient = clients.find(c=>String(c.id)===String(id));
   if(!activeClient) return;
   // Purge any ghost session purchases for this client on selection
-  saveAndReport('Clearing ghost purchases', () => purgeGhostPurchases());
+  autoPurgeGhosts();
   document.getElementById('sw-dot').style.background = activeClient.color;
   document.getElementById('sw-dot').textContent = activeClient.initials;
   document.getElementById('sw-name').textContent = activeClient.name;
@@ -5724,10 +5739,15 @@ function clientInfoDirty() {
 function saveClientInfo() {
   const c = activeClient; if(!c || !_ciDraft || _ciDraft.slug !== clientSlug(c)) return;
   if (refuseWriteBackendDown('Client info')) return;   // the page stays in edit mode, with what was typed
-  c.info = _ciDraft.info;
-  _ciDraft = null;
-  saveAndReport('Client info for ' + (c.name || 'this venue'), () => dbSaveClient(c), () => showPersistToast('✓ Client info saved'));
-  renderClientInfo();
+  const d = _ciDraft;
+  // r109 — another device's change to the same page may have come in since Edit was pressed.
+  formMerge(d.base, d.info, c.info, (x, b, m, t) => mergeInfo(x, b, m, t), info => {
+    if (_ciDraft !== d) return;
+    c.info = info;
+    _ciDraft = null;
+    saveAndReport('Client info for ' + (c.name || 'this venue'), () => dbSaveClient(c), () => showPersistToast('✓ Client info saved'));
+    renderClientInfo();
+  });
 }
 
 function renderClientInfo() {
@@ -5825,7 +5845,7 @@ function toggleClientInfoEdit() {
   if(ciEditing){ saveClientInfo(); return; }
   if(!_ciDraft || _ciDraft.slug !== clientSlug(c)) {
     if(clientInfoDirty() && !confirm('Client info for another venue has changes that are not saved. Discard them?')) return;
-    _ciDraft = { slug: clientSlug(c), info: JSON.parse(JSON.stringify(c.info)) };
+    _ciDraft = { slug: clientSlug(c), info: JSON.parse(JSON.stringify(c.info)), base: JSON.parse(JSON.stringify(c.info)) };
   }
   ciEditing = true;
   document.getElementById('ci-edit-btn').textContent = 'Save';
@@ -5950,6 +5970,7 @@ async function addClient() {
       return false;
     }
     noteWriteOk();
+    baseSet('client:' + slug, ins.rows[0].updated_at, newC);   // r109
     clients.push(newC);
     renderOverview();
     closeModal('newClientModal');
@@ -5976,6 +5997,68 @@ function deleteProduct(idx) {
 // Declared once here so a first-ever "+ Add product" (before any edit) is safe, and so
 // saveProduct() never silently overwrites the last-edited product.
 let prodEditIdx = -1;
+let _prodForm   = null;   // r109: { json } of the product the form was opened on (editing only)
+let _serveHint  = '';     // r109: the serve size the form itself suggested for the category
+let _prefill    = {};     // r109: field id → the value put there from the shared product list
+
+// r109 (Jeremy, 29 Dec 2026) — each venue keeps its own tare. Only the owner sees this box, only with more
+// than one venue, and it is never ticked when the form opens.
+function applyTareShare() {
+  const box = document.getElementById('pf-tareshare'), row = document.getElementById('pf-tareshare-row');
+  if(box) box.checked = false;
+  if(row) row.style.display = _isOwner === true && clients.length > 1 ? 'flex' : 'none';
+}
+function shareTare(c, prod) {
+  const skipped = [];
+  clients.forEach(o => {
+    if(clientSlug(o) === clientSlug(c)) return;
+    const p = (o.products||[]).find(x => String(x.n||x.name||'').trim().toLowerCase() === prod.n.trim().toLowerCase());
+    if(!p) return;
+    if(Number(p.unitVol) !== Number(prod.unitVol)) { skipped.push(o.name || clientSlug(o)); return; }
+    p.tareG = prod.tareG; p.fullG = prod.fullG;
+    dbSaveClient(o);
+  });
+  return skipped;
+}
+
+// r109 — a new product whose name is on the shared list starts from its size, serve, tare and density. Only
+// blank fields are filled, everything stays editable (density: the owner only), and a changed name takes
+// back what is still as filled.
+function prefillFromMaster() {
+  if(prodEditIdx >= 0) return;
+  const val = id => String((document.getElementById(id) || {}).value || '');
+  const mp  = getMasterProduct(document.getElementById('pf-name').value.trim()) || {};
+  const put = (id, v) => {
+    const el = document.getElementById(id), was = _prefill[id];
+    if(!el || (val(id) !== '' && val(id) !== was)) return false;
+    v = Number(v) > 0 ? String(v) : '';
+    if(v === '' && was === undefined) return false;
+    el.value = v;
+    if(v) _prefill[id] = v; else delete _prefill[id];
+    return true;
+  };
+  const unit = document.getElementById('pf-unitvol-unit');
+  if(put('pf-unitvol', mp.unitVol) && _prefill['pf-unitvol'] && unit) unit.value = 'ml';
+  // The serve the form suggests for a category (30 or 150 ml) is not something anyone typed.
+  if(_serveHint && val('pf-servevol') === _serveHint) _prefill['pf-servevol'] = _serveHint;
+  put('pf-servevol', mp.serveVol);
+  if(val('pf-servevol') === '') { delete _prefill['pf-servevol']; hintServe(); }
+  const tare = put('pf-tareg', mp.tareG);
+  if(!_prefill.densityTouched) {
+    if(mp.density != null && mp.density !== '') { _prefill.density = String(mp.density); setDensityField(mp.density); }
+    else if(_prefill.density !== undefined) { delete _prefill.density; updateProdSubcats(true); }
+  }
+  if(tare || _prefill['pf-tareg']) { const f = document.getElementById('pf-fullg'); if(f && !_prefill['pf-tareg']) f.value = ''; autoCalcDesktopVessel(); }
+  const note = document.getElementById('pf-prefill-note');
+  if(note) note.style.display = Object.keys(_prefill).some(k => k !== 'densityTouched') ? 'block' : 'none';
+  updateProdPreview();
+}
+function setDensityField(v) {
+  const sel = document.getElementById('pf-density'), custom = document.getElementById('pf-density-custom');
+  const known = ['0.9467','0.9805','1.014','1.06'].includes(String(v));
+  sel.value = known ? String(v) : 'custom';
+  if(custom) { custom.value = known ? '' : v; custom.style.display = known ? 'none' : 'block'; }
+}
 
 // r73 — CASE METADATA PRESERVATION.
 // caseSize + caseBarcode are independent of soldAs: a product sold as Bottles can still
@@ -5999,6 +6082,7 @@ function snapshotCaseFields() {
 // and prodEditIdx reset to -1 so saveProduct() takes its new-product (push) branch.
 function openNewProductModal() {
   const c = activeClient; if(!c) return;
+  _prodForm = null; _prefill = {};   // r109
   prodEditIdx = -1; // CRITICAL — forces the new-product branch; prevents overwriting the last-edited product
   document.getElementById('prod-modal-title').textContent = 'Add product';
   document.getElementById('prod-save-btn').textContent    = 'Add product';
@@ -6022,6 +6106,8 @@ function openNewProductModal() {
   pfMarkNoCost();           // r97 — hide the free-product hint on a blank form
   updateProdPreview();      // hides the empty live preview
   applyDensityLock();
+  applyTareShare();   // r109
+  if(document.getElementById('pf-prefill-note')) document.getElementById('pf-prefill-note').style.display = 'none';
   openModal('newProductModal');
 }
 
@@ -6029,6 +6115,7 @@ function editProduct(idx) {
   const c = activeClient; if(!c) return;
   const p = c.products[idx]; if(!p) return;
   prodEditIdx = idx;
+  _prodForm = { json: JSON.stringify(p) }; _prefill = {};   // r109 — what this form was opened on
   document.getElementById('prod-modal-title').textContent = 'Edit product';
   document.getElementById('prod-save-btn').textContent    = 'Save changes';
   // Populate all fields
@@ -6077,6 +6164,8 @@ function editProduct(idx) {
   renderProdServes(p.serves || []);
   updateProdPreview();
   applyDensityLock();
+  applyTareShare();   // r109
+  if(document.getElementById('pf-prefill-note')) document.getElementById('pf-prefill-note').style.display = 'none';
   openModal('newProductModal');
 }
 
@@ -6136,7 +6225,8 @@ function updateProdSubcats(autoSetDensity = true) {
   subSel.innerHTML = opts.map(s=>`<option value="${s}">${s}</option>`).join('');
   // Auto-set density only for new products (not when editing existing)
   // (r108: and never for a stored product whose density this login can't change)
-  if(autoSetDensity && !(densityLocked() && prodEditIdx >= 0)) {
+  // (r109: nor over the density filled in from the shared list)
+  if(autoSetDensity && _prefill.density === undefined && !(densityLocked() && prodEditIdx >= 0)) {
     const densitySel = document.getElementById('pf-density');
     if(cat === 'Spirits')         densitySel.value = '0.9467';
     else if(cat === 'Wine')       densitySel.value = '0.9805';
@@ -6147,13 +6237,17 @@ function updateProdSubcats(autoSetDensity = true) {
     handleDensityCustom();
   }
   // Auto-set serve size hints only if empty
-  const serveEl = document.getElementById('pf-servevol');
-  if(autoSetDensity && !serveEl.value) {
-    if(cat==='Spirits') serveEl.value = '30';
-    else if(cat==='Wine') serveEl.value = '150';
-  }
+  if(autoSetDensity) hintServe();
   updateProdSoldAs();
   updateProdPreview();
+}
+
+function hintServe() {
+  const el = document.getElementById('pf-servevol'), cat = document.getElementById('pf-cat').value;
+  if(el.value) return;
+  if(cat==='Spirits') el.value = '30';
+  else if(cat==='Wine') el.value = '150';
+  _serveHint = el.value;
 }
 
 function handleDensityCustom() {
@@ -6499,11 +6593,10 @@ async function saveProduct() {
 
   if(!c.products) c.products = [];
   const editing = prodEditIdx >= 0;
-  saveAndReport('“' + name + '”', a => {
-  a.venue = c.name || 'this venue';
-  if(prodEditIdx >= 0) {
-    const prev = c.products[prodEditIdx];
-    if(prev.costHistory && costPrice !== prev.costPrice) {
+  let row = prod;
+  if(editing) {
+    const prev = c.products[prodEditIdx], opened = _prodForm ? JSON.parse(_prodForm.json) : prev;
+    if(prev.costHistory && costPrice !== opened.costPrice) {
       prod.costHistory = [...(prev.costHistory||[]), { price: costPrice, date: new Date().toLocaleDateString('en-NZ'), source: 'manual edit' }];
     } else if(prev.costHistory) {
       prod.costHistory = prev.costHistory;
@@ -6517,41 +6610,29 @@ async function saveProduct() {
     if(prev.supplierCodeFrom && prod.supplierCode && invCodeKey(prod.supplierCode) === invCodeKey(prev.supplierCode)) {
       prod.supplierCodeFrom = prev.supplierCodeFrom;
     }
-    c.products[prodEditIdx] = prod;
-    addToMasterCatalogue(prod);
-    // r44 — 'barcode'/'barcodes' are deliberately NOT in syncFields: a cross-venue edit
-    // must never clobber another venue's barcodes. They are UNIONed explicitly below.
-    // r107 — 'supplier' is gone from this list: who one venue buys from stays in that venue.
-    const syncFields = ['cat','subcat','unitVol','serveVol','tareG','fullG','density','soldAs'];
-    for(const otherClient of clients) {
-      if(clientSlug(otherClient) === clientSlug(c)) continue;
-      const otherIdx = (otherClient.products||[]).findIndex(p => (p.n||p.name||'') === (prod.n||prod.name||''));
-      if(otherIdx >= 0) {
-        syncFields.forEach(f => { if(prod[f] !== undefined) otherClient.products[otherIdx][f] = prod[f]; });
-        // Union barcode lists so neither venue loses codes the other already has.
-        const op = otherClient.products[otherIdx];
-        const mergedBarcodes = unionBarcodes(op, prod);
-        if(mergedBarcodes.length) { op.barcodes = mergedBarcodes; op.barcode = op.barcode || mergedBarcodes[0]; }
-        dbSaveClient(otherClient);
-      }
+    // r109 — the product may have changed under this form (another device's save, combined in meanwhile).
+    const asking = formMerge(opened, prod, prev, (x, b, m, t) => mergeProduct(x, b, m, t), v => { row = v; });
+    if(asking) {
+      await asking;
+      if(activeClient !== c || c.products[prodEditIdx] !== prev) { alert('Not saved: this product changed while you were choosing. Open it again.'); return; }
     }
-  } else {
-    c.products.push(prod);
-    addToMasterCatalogue(prod);
-    // Add to all other venues
-    for(const otherClient of clients) {
-      if(clientSlug(otherClient) === clientSlug(c)) continue;
-      if(!(otherClient.products||[]).find(p => (p.n||p.name||'') === (prod.n||prod.name||''))) {
-        if(!otherClient.products) otherClient.products = [];
-        otherClient.products.push(productForOtherVenue(prod));   // r107 — was { ...prod }: cost, supplier and all
-        dbSaveClient(otherClient);
-      }
-    }
+  } else if(_prodForm) {
+    // It was deleted on another device while this form was open.
+    saveNote('“' + name + '” was kept: it was deleted on another device, but changed here.', 'info');
   }
-
-  dbSaveClient(c);
+  const share = _isOwner === true && !!(document.getElementById('pf-tareshare') || {}).checked;
+  let skipped = [];
+  saveAndReport('“' + name + '”', a => {
+    a.venue = c.name || 'this venue';
+    if(editing) c.products[prodEditIdx] = row; else c.products.push(row);
+    addToMasterCatalogue(row);
+    // r109 (Jeremy, 29 Dec 2026) — nothing is copied to another venue, and a new product is not added to one.
+    // The one exception is the owner's tick: tare and full weight, for the same product in the same size.
+    if(share) skipped = shareTare(c, row);
+    dbSaveClient(c);
   }, () => {
     showPersistToast('✓ ' + name + ' ' + (editing ? 'updated' : 'added'));   // r108: once every save above has landed
+    if(skipped.length) saveNote('The tare was not copied to ' + skipped.join(', ') + ': “' + name + '” has a different size there.', 'info');
   });
   closeModal('newProductModal');
   renderProducts(c);
@@ -15378,7 +15459,7 @@ function saveStockAdjustment() {
     if (!existing.invoiceRef) existing.invoiceRef = invRef;
   });
 
-  saveAndReport('The stock adjustment (' + reasonLabel + ')', () => { dbSaveClient(c); dbSaveSession(c, target); },
+  saveAndReport('The stock adjustment (' + reasonLabel + ')', () => { dbSaveSession(c, target); dbSaveClient(c); },
     () => showPersistToast(`✓ ${reasonLabel} recorded — ${lines.length} product${lines.length !== 1 ? 's' : ''}`));
   closeModal('stockAdjustmentModal');
   renderPage('purchases');
@@ -16033,7 +16114,13 @@ function freezeSessionSnapshot(c, sess) {
   sess.varRows = JSON.parse(JSON.stringify(vrows));
 }
 
-function finaliseStocktake(){
+// r109 — look at the stored period first (phaseCheck), then do it.
+async function finaliseStocktake() {
+  const c = activeClient; if(!c) return false;
+  if(!(await phaseCheck(finaliseTargetSession(c), false))) return false;
+  return finaliseStocktakeNow();
+}
+function finaliseStocktakeNow() {
   // r98 — BEFORE closeModal, so the review screen stays on the page while the refusal is
   // read (the r86/r96 posture: refuse with the work still visible). Finalising a count that
   // cannot be persisted is the single most expensive silent failure in the app.
@@ -16526,7 +16613,13 @@ function renderFinalisePage() {
 // (finaliseStocktake): it locks the current count as this period's closing, runs variance,
 // and flips the current session to 'finalised'. It is intentionally UNGUARDED and repeatable
 // — re-running just recomputes. It does NOT start a new period; that is rolloverPeriod().
-function finalisePageReview() {
+// r109 — look at the stored period first (phaseCheck), then do it.
+async function finalisePageReview() {
+  const c = activeClient; if(!c) return false;
+  if(!(await phaseCheck(finaliseTargetSession(c), false))) return false;
+  return finalisePageReviewNow();
+}
+function finalisePageReviewNow() {
   const c = activeClient; if(!c) return;
   const notes    = document.getElementById('fin-audit-notes')?.value.trim() || '';
   const nextDate = document.getElementById('fin-next-date')?.value || '';
@@ -16535,7 +16628,7 @@ function finalisePageReview() {
   // to the variance page. It is the working, wrapped path (persists via the r-wrap) — reused
   // verbatim so we don't fork the finalise logic.
   saveAndReport('Finalise & run variance', () => {
-  if(!finaliseStocktake()) return;   // r108 — refused: it used to stamp and save the notes anyway
+  if(!finaliseStocktakeNow()) return;   // r108 — refused: it used to stamp and save the notes anyway
 
   // Attach the page's notes / planned next date onto the just-finalised current period.
   const sess = currentSession(c);
@@ -16552,7 +16645,13 @@ function finalisePageReview() {
 // period (→ 'rolledover', locked history) and starts a NEW open period whose opening stock
 // is a deep copy of the closed period's closing count — the chain link. Requires the current
 // period to be FINALISED first (the safe path): rollover never silently finalises.
-function rolloverPeriod() {
+// r109 — look at the stored period first (phaseCheck), then do it.
+async function rolloverPeriod() {
+  const c = activeClient; if(!c) return false;
+  if(!(await phaseCheck(currentSession(c), true))) return false;
+  return rolloverPeriodNow();
+}
+function rolloverPeriodNow() {
   const c = activeClient; if(!c) return;
   // r98 — rollover rewrites the period chain across two sessions plus the client row. A
   // half-written chain is the hardest state in the app to recover from.
@@ -16749,7 +16848,13 @@ function oldestReopenedSession(c) {
   return reopened.length ? reopened[0] : null;
 }
 
-function reopenPeriod(sessionId) {
+// r109 — look at the stored period first (phaseCheck), then do it.
+async function reopenPeriod(sessionId) {
+  const c = activeClient; if(!c) return false;
+  if(!(await phaseCheck((c.auditSessions||[]).find(s => s && s.id === sessionId), true))) return false;
+  return reopenPeriodNow(sessionId);
+}
+function reopenPeriodNow(sessionId) {
   const c = activeClient; if(!c) return;
   const sess = (c.auditSessions||[]).find(s => s && s.id === sessionId);
   if(!sess) return;
@@ -16799,7 +16904,13 @@ function reopenPeriod(sessionId) {
 // 'rolledover' — NOT 'finalised': it has a successor and must never become rollover- or
 // currentSession-eligible again — then CASCADE its corrected closing forward exactly ONE
 // hop (STAGE 4 PART C, r65). prevId/nextId stay untouched; reclosedAt marks the re-close.
-function recloseReopenedPeriod() {
+// r109 — look at the stored period first (phaseCheck), then do it.
+async function recloseReopenedPeriod() {
+  const c = activeClient; if(!c) return false;
+  if(!(await phaseCheck(oldestReopenedSession(c), true))) return false;
+  return recloseReopenedPeriodNow();
+}
+function recloseReopenedPeriodNow() {
   const c = activeClient; if(!c) return;
   // STAGE 4 (r64) — re-close is enforced OLDEST-FIRST so the forward cascade stays correct
   // by construction: lock the oldest reopened period only, never a newer one.
@@ -17595,6 +17706,9 @@ const DB = {
              ap_profiles: 'user_id', ap_memberships: 'user_id' }[table] || 'id';
   },
 
+  // r109 — the tables whose rows carry a version (updated_at, stamped by the database: sql/p3-updated-at.sql).
+  stamped: ['ap_clients', 'ap_audit_sessions', 'ap_batches', 'ap_master_products'],
+
   url(table, params = '') {
     return `${SUPABASE_CONFIG.url}/rest/v1/${table}${params}`;
   },
@@ -17674,7 +17788,8 @@ const DB = {
   async _write(table, method, params, body, prefer) {
     if (!this._ready) return { ok:false, rows:null, reason:'notready', status:0, error:null };
     const p   = params || '';
-    const url = this.url(table, p + (p.includes('?') ? '&' : '?') + 'select=' + this.keyCol(table));
+    const url = this.url(table, p + (p.includes('?') ? '&' : '?') + 'select=' + this.keyCol(table)
+      + (this.stamped.includes(table) ? ',updated_at' : ''));   // r109: the version this write left behind
     const tag = '[DB.' + method + ']';
     try {
       const r = await sbFetch(url, {
@@ -17831,7 +17946,7 @@ async function dbSaveClient(client) {
   const slug = clientSlug(client);
   const t = saveBegin('client:' + slug, 'the venue record (' + ((client && client.name) || slug) + ')', slug,
     () => { const c = clients.find(x => clientSlug(x) === slug); return c ? dbSaveClient(c) : null; });
-  return saveSend(t, () => DB.patchResult('ap_clients', '?slug=eq.' + encodeURIComponent(slug), { data: client }));
+  return saveSend(t, () => saveCond({ key: 'client:' + slug, table: 'ap_clients', col: 'slug', val: slug, venue: slug, row: () => ({ slug: slug, data: client }) }));
 }
 
 // ══ r102 (B3a) — SIGN-IN ═════════════════════════════════════════════════════════════════
@@ -18479,14 +18594,25 @@ async function dbSaveSession(client, session) {
     const s = c && (c.auditSessions || []).find(x => x && x.id === id);
     return s ? dbSaveSession(c, s) : null;
   });
-  return saveSend(t, () => DB.upsertResult('ap_audit_sessions', { client_slug: slug, session_id: id, data: session }));
+  return saveSend(t, () => saveCond({ key: 'session:' + id, table: 'ap_audit_sessions', col: 'session_id', val: id, venue: slug,
+                                     row: () => ({ client_slug: slug, session_id: id, data: session }) }));
 }
 
 // Save batches: the whole list is ONE row, so it is never sent unless the stored list was read first.
 async function dbSaveBatches() {
   if (!_batchesLoaded) { alert(batchesNotLoadedText('Cocktail batches')); return false; }
   const t = saveBegin('batches', 'the cocktail batches', '', () => dbSaveBatches());
-  return saveSend(t, () => DB.upsertResult('ap_batches', { id: 1, data: batches }));
+  return saveSend(t, () => saveCond({ key: 'batches', table: 'ap_batches', col: 'id', val: 1, row: () => ({ id: 1, data: batches }),
+    merge: async (got, base) => {
+      const r = await smResolve(x => smList(x, base || [], batches, got.data, b => String(b.id), b => 'Batch ' + (b.name || ''),
+        (b, m, h) => smOne(x, 'batch:' + m.id, 'Batch ' + (m.name || ''), b, m, h, v => [v.name, (v.servings || '?') + ' servings', '$' + (v.sellPrice || 0),
+          ((v.ingredients || []).length) + ' ingredients'].join(', '))));
+      batches = smCopy(r.v);
+      baseSet('batches', got.updated_at, got.data);
+      r.x.kept.forEach(t => saveNote(t, 'info'));
+      showPersistToast(COMBINED_TEXT);
+      renderBatches();
+    } }));
 }
 
 // ══ r108 (pre-invite job 2) — "SAVED" MEANS EVERY PART OF IT LANDED ═══════════════════════════
@@ -18502,6 +18628,7 @@ async function dbSaveBatches() {
 //   • REFUSED (403, or a write that changed no row): the message stays until dismissed, and the venue is
 //     read back from the database, so the screen shows what is really stored.
 //   • NO CONNECTION, a server error, or signed out: the change stays on screen, and Retry sends it again.
+const _saveLanes  = new Map();   // r109: '@venue slug' or the key → { n, tail, stopped }
 let _saveAction   = null;        // the action whose `issue` is running right now
 let _saveActions  = [];          // actions not finished yet: { what, parts, onSaved, onNotSaved, … }
 const _saveItems  = new Map();   // key → { seq, landed, inflight, failed, label, slug, resend }
@@ -18564,20 +18691,44 @@ function saveBegin(key, label, slug, resend) {
 // One request at a time for each stored thing, in order: two in flight could land in either order, and the
 // older would then overwrite the newer. One that a newer save has already replaced is not sent at all,
 // since the newer one carries everything (null = not sent).
+// r109 — a venue's saves share ONE queue (its periods and its record), in the order they were asked for.
+// A period that did not land stops what follows it: the next period, and the venue record, would otherwise
+// describe something the database does not hold.
 async function saveSend(t, request) {
-  const it = t.it, before = it.tail;
+  const it = t.it, lane = it.slug ? '@' + it.slug : it.key;
+  // The venue record queues only once the click has finished: a period saved by the same click, before or
+  // after it in the code, always goes out first.
+  if (it.key.startsWith('client:')) await null;
+  let q = _saveLanes.get(lane);
+  if (!q) { q = { n: 0, tail: null, stopped: new Map() }; _saveLanes.set(lane, q); }
+  const before = q.tail;
   let release;
-  it.tail = new Promise(r => { release = r; });
+  q.tail = new Promise(r => { release = r; });
+  q.n++;
   try {
     if (before) await before;
-    if (before && t.n !== it.seq) { it.inflight--; saveSettle(); return null; }
-    const res = await request();
+    if (t.n !== it.seq) { it.inflight--; saveSettle(); return null; }
+    let res = saveStopped(q, it);
+    // Nothing here may leave a save hanging as "on its way": an unexpected error is a save that did not land.
+    if (!res) try { res = await request(); }
+    catch (e) { console.error('[AuditPro] r109 — saving ' + it.label + ' failed:', e); res = { ok: false, reason: 'error', status: 0, error: e }; }
+    if (it.key.startsWith('session:')) { if (res.ok) q.stopped.delete(it.key); else q.stopped.set(it.key, res); }
     saveEnd(t, res);
     return res.ok;
-  } finally { release(); }
+  } finally {
+    release();
+    if (--q.n === 0) _saveLanes.delete(lane);
+  }
+}
+// The failure of a period that this save has to wait for, if there is one.
+function saveStopped(q, it) {
+  for (const [key, res] of q.stopped) if (key !== it.key) return res;
+  if (!it.key.startsWith('client:')) return null;
+  const s = [..._saveItems.values()].find(i => i.slug === it.slug && i.key.startsWith('session:') && i.failed && !i.inflight);
+  return s ? { ok: false, reason: s.failed.reason, status: s.failed.status, error: null } : null;
 }
 
-function saveIsRefused(res) { return res.reason === 'norows' || (res.reason === 'http' && res.status === 403); }
+function saveIsRefused(res) { return res.reason === 'norows' || res.reason === 'closed' || (res.reason === 'http' && res.status === 403); }
 
 function saveEnd(t, res) {
   const it = t.it;
@@ -18589,7 +18740,7 @@ function saveEnd(t, res) {
   } else {
     console.error('[AuditPro] r98 — WRITE DID NOT LAND:', it.label, '—', res.reason, res.status || '', writeFailDetail(res));
     // Only the newest attempt counts: one that a later save has already replaced says nothing about it.
-    if (t.n === it.seq) it.failed = { n: t.n, reason: res.reason, status: res.status || 0, refused: saveIsRefused(res) };
+    if (t.n === it.seq) it.failed = { n: t.n, reason: res.reason, status: res.status || 0, refused: saveIsRefused(res), text: res.text || '' };
     if (res.reason === 'unreachable') _dbDown = { reason: 'unreachable', status: 0, at: Date.now() };
   }
   saveSettle();
@@ -18621,9 +18772,10 @@ function saveSettle() {
     if (refused.length) {
       const names = l => l.map(p => p.label).join(', ');
       const bad = refused.concat(failed);
+      const why = (refused.find(p => p.refused.text) || { refused: {} }).refused.text;   // r109: a period closed on another device
       calls.push(() => saveNote((landed.length
         ? 'Only part of this was saved. Saved: ' + names(landed) + '. Not saved: ' + names(bad) + '. '
-        : 'Not saved: ' + a.what + '. ') + NO_ACCESS_TEXT, 'bad'));
+        : why ? '' : 'Not saved: ' + a.what + '. ') + (why || NO_ACCESS_TEXT), 'bad'));
     } else waiting.push(a);
     const kind = refused.length ? 'refused' : 'retry';
     if (a.told !== kind) {
@@ -18636,6 +18788,7 @@ function saveSettle() {
   _saveActions = waiting;
   // Every action has now seen the refusal; it is not something Retry could ever land.
   _saveItems.forEach(it => { if (it.failed && it.failed.refused) it.failed = null; });
+  if (!saveBusy()) _picks.clear();   // r109: a choice holds for the save it was made for, not for a later one
   calls.forEach(f => { try { f(); } catch (e) { console.error('[AuditPro] r108 — after-save step failed:', e); } });
   renderDbDownBanner();
   renderDbStatus();
@@ -18683,7 +18836,8 @@ function saveUnsavedLines() {
 
 // Retry sends again exactly what did not land, as it stands now. It never reloads over unsaved work.
 async function saveRetry() {
-  const items = saveUnsavedItems().filter(it => !it.inflight);
+  const items = saveUnsavedItems().filter(it => !it.inflight)
+    .sort((a, b) => a.key.startsWith('client:') - b.key.startsWith('client:'));   // r109: periods before the venue record
   const sends = [];
   _saveRetrying = true;
   try { items.forEach(it => { const p = it.resend(); if (p) sends.push(p); else it.failed = null; }); }
@@ -18740,6 +18894,7 @@ async function restoreMasterRow(slug) {
   if (!res.ok) return saveRestoreFailed('The shared product list');
   const at  = masterProducts.findIndex(p => masterSlug(p.n || p.name || '') === slug);
   const row = res.rows.length ? res.rows[0].data : null;
+  if (row) baseRow('master:', 'slug', res.rows[0]); else _base.delete('master:' + slug);
   if (at >= 0) { if (row) masterProducts[at] = row; else masterProducts.splice(at, 1); }
   mergeMasterDensity(clients);
   return true;
@@ -18749,6 +18904,7 @@ async function restoreBatches() {
   const res = await DB.getResult('ap_batches', '?id=eq.1');
   if (!res.ok) return saveRestoreFailed('The cocktail batches');
   batches = (res.rows.length && res.rows[0].data) || [];
+  if (res.rows.length) baseSet('batches', res.rows[0].updated_at, batches); else _base.delete('batches');
   renderBatches();
   return true;
 }
@@ -18763,6 +18919,8 @@ async function restoreVenue(slug) {
   if (!cr.ok || !sr.ok) return saveRestoreFailed(c.name || 'The venue');
   if ([..._saveItems.values()].some(it => it.slug === slug && (it.inflight || it.failed))) return false;   // edited meanwhile
   if (!cr.rows.length) { removeVenueFromScreen(c); return true; }   // this login can no longer see it
+  baseRow('client:', 'slug', cr.rows[0]);
+  sr.rows.forEach(row => baseRow('session:', 'session_id', row));
   const fresh = cr.rows[0].data;
   if (!fresh.auditSessions) fresh.auditSessions = [];
   sr.rows.forEach(row => {
@@ -18791,6 +18949,588 @@ async function restoreVenue(slug) {
   return true;
 }
 
+// ══ r109 (pre-invite job 3) — TWO DEVICES NEVER OVERWRITE EACH OTHER WITHOUT A WORD ═══════════
+// Every save sends a whole stored row (a venue, a period, the batches, one shared product). Until r109 the
+// last one to save won, and everything another device had stored since this one loaded was gone. Now:
+//   • _base holds, for every row, the copy last read from or written to the database, and its updated_at
+//     (stamped by the database on every save: sql/p3-updated-at.sql).
+//   • saveCond sends "save this only if updated_at is still the one I hold". If the row has moved on, it is
+//     read again, both sets of changes are combined (base / mine / theirs), and the save goes out again.
+//   • Changes to DIFFERENT things are combined quietly. The SAME thing changed twice is asked: both values
+//     are shown and the user picks (askPicks). Something deleted here and changed there is kept, with a
+//     message. A period closed on another device refuses the change (reason 'closed').
+//   • The saves of one venue go out one after another, its periods first and the venue record last, so
+//     nothing about a refused period is stored in the venue record.
+// Before P3's SQL has run, updated_at never moves, so every condition holds and saves work as in r108.
+const PERIOD_CLOSED_TEXT   = 'Not saved: this period was closed on another device.';
+const PERIOD_REOPENED_TEXT = 'Not saved: this period was reopened on another device.';
+const PERIOD_CHANGED_TEXT  = 'Not saved: this period was changed on another device. Check the figures, then try again.';
+const PERIOD_EXISTS_TEXT   = 'Not saved: a new period was already started on another device.';
+const COMBINED_TEXT        = 'Combined with changes made on another device';
+
+const _base  = new Map();       // key → { at, json }: the row as the database last held it
+const _sent  = new Map();       // key → the last few rows sent, to recognise my own save whose answer was lost
+const _picks = new Map();       // a choice already made, by thing and both values, so it is never asked twice
+
+function baseSet(key, at, json) {
+  const b = _base.get(key);
+  if (b && b.at && at && at < b.at) return;           // an older answer that arrived late
+  _base.set(key, { at: at || null, json: typeof json === 'string' ? json : JSON.stringify(json) });
+}
+function baseRow(prefix, col, row) { baseSet(prefix + row[col], row.updated_at, row.data); }
+
+// ── comparing: key order, 5 / "5", and the ways of saying "nothing" do not count as a change ──────
+function smCanon(v) {
+  if (v === undefined || v === null || v === '') return null;
+  if (Array.isArray(v)) return v.length ? v.map(smCanon) : null;
+  if (typeof v === 'object') {
+    const o = {};
+    Object.keys(v).sort().forEach(k => { const x = smCanon(v[k]); if (x !== null) o[k] = x; });
+    return Object.keys(o).length ? o : null;
+  }
+  return typeof v === 'boolean' ? v : String(v);
+}
+function smKey(v)     { return JSON.stringify(smCanon(v)); }
+function smSame(a, b) { return a === b || smKey(a) === smKey(b); }
+function smCopy(v)    { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+function smShow(v) {
+  if (smCanon(v) === null) return '(blank)';
+  if (Array.isArray(v)) return v.map(x => x && typeof x === 'object' ? smShow(x) : String(x)).join(', ');
+  if (typeof v === 'object') {
+    if (v.netWeightG != null) return [(v.qty ? v.qty + ' ' + (v.unit || '') : ''), v.netWeightG + ' g weighed'].filter(Boolean).join(' + ');
+    if (v.qty != null)  return v.qty + ' ' + (v.unit || '');
+    if (v.ml != null)   return (v.name || '') + ' ' + v.ml + ' ml';
+    return Object.keys(v).filter(k => typeof v[k] !== 'object' && smCanon(v[k]) !== null).slice(0, 5).map(k => k + ' ' + v[k]).join(', ') || 'changed';
+  }
+  return v === true ? 'yes' : v === false ? 'no' : String(v);
+}
+
+// One combining run. ask() answers with the side picked, or notes the question and goes on with theirs.
+function smCtx(chosen) { return { chosen: chosen || new Map(), asks: [], kept: [] }; }
+function smAsk(x, id, label, m, t, show) {
+  const sig = id + '|' + smKey(m) + '|' + smKey(t);
+  const side = x.chosen.get(id) || _picks.get(sig);
+  if (side) { x.chosen.set(id, side); return side; }
+  if (!x.asks.some(a => a.id === id)) x.asks.push({ id: id, sig: sig, label: label, mine: (show || smShow)(m), theirs: (show || smShow)(t) });
+  return 'theirs';
+}
+// The rule for one indivisible value.
+function smOne(x, id, label, b, m, t, show) {
+  if (smSame(m, b)) return t;
+  if (smSame(t, b) || smSame(m, t)) return m;
+  return smAsk(x, id, label, m, t, show) === 'mine' ? m : t;
+}
+function smQuiet(b, m, t) { return smSame(t, b) ? m : t; }   // working figures: the other device's, unless only mine moved
+// Something each side may add, change or delete. each(b, m, t) combines it when both hold it.
+function smItem(x, label, b, m, t, each, diff) {
+  const none = v => v === undefined || v === null;
+  if (none(m) && none(t)) return undefined;
+  if (none(b)) return none(m) ? t : none(t) ? m : each({}, m, t);
+  if (none(m) || none(t)) {
+    const left = none(m) ? t : m;
+    if (smSame(left, b)) return undefined;             // deleted on one side, untouched on the other
+    x.kept.push('“' + label + '” was kept: it was ' + (none(m) ? 'deleted here, but changed on another device'
+      : 'deleted on another device, but changed here') + (diff ? diff(b, left) : '') + '.');
+    return left;
+  }
+  if (smSame(m, b)) return t;
+  if (smSame(t, b)) return m;
+  return each(b, m, t);
+}
+function smMap(x, b, m, t, label, each, diff) {
+  b = b || {}; m = m || {}; t = t || {};
+  const out = {};
+  [...new Set([...Object.keys(m), ...Object.keys(t)])].forEach(k => {
+    const v = smItem(x, label(k), b[k], m[k], t[k], (bb, mm, tt) => each(k, bb, mm, tt), diff);
+    if (v !== undefined) out[k] = v;
+  });
+  return out;
+}
+// A list whose rows have a key. My order stays; rows only the other device has go in front if they were
+// put in front there (new invoices are), otherwise at the end.
+function smList(x, b, m, t, keyOf, label, each, diff) {
+  const index = l => {
+    const seen = {}, out = new Map();
+    (l || []).forEach(r => { const k = keyOf(r); seen[k] = (seen[k] || 0) + 1; out.set(seen[k] > 1 ? k + '#' + seen[k] : k, r); });
+    return out;
+  };
+  const B = index(b), M = index(m), T = index(t), out = [], front = [];
+  M.forEach((r, k) => { const v = smItem(x, label(r), B.get(k), r, T.get(k), each, diff); if (v !== undefined) out.push(v); });
+  let common = false;
+  T.forEach((r, k) => {
+    if (M.has(k)) { common = true; return; }
+    const v = smItem(x, label(r), B.get(k), undefined, r, each, diff);
+    if (v !== undefined) (common ? out : front).push(v);
+  });
+  return M.size ? front.concat(out) : out.concat(front);
+}
+function smSet(b, m, t) { return smList(smCtx(), b, m, t, smKey, () => '', (bb, mm) => mm); }   // plain values: additions and removals of both
+
+// ── a product ─────────────────────────────────────────────────────────────────────────────
+const PRODUCT_WORDS = { cat: 'category', subcat: 'sub-category', unitVol: 'size (ml)', serveVol: 'serve (ml)', tareG: 'tare (g)',
+  fullG: 'full weight (g)', density: 'density', soldAs: 'sold as', caseSize: 'units per case', caseBarcode: 'case barcode',
+  costPrice: 'cost price', sellPrice: 'sell price', par: 'par level', parunit: 'par unit', supplier: 'supplier', supplierCode: 'supplier code',
+  idealGP: 'ideal GP %', serves: 'serve sizes', noCostPrice: 'no cost price', barcodes: 'barcodes' };
+const PRODUCT_GROUPS = { costPrice: ['costPriceExGST', 'cost', 'costHistory'], sellPrice: ['sell'],
+  supplierCode: ['supplierCodeFrom'] };
+const PRODUCT_QUIET = ['pc', 'pcv', 'lastCount', 'qtySold', 'revenue', '_userAdded', 'serveVolGuessed', 'invoiceName', 'n', 'name', 'vol', 'fullMl'];
+function prodNum(v) { return v === 0 || v === '0' || v === '—' ? null : v; }   // a product's 0 means "not entered"
+function prodSame(a, b) { return smSame(prodNum(a), prodNum(b)); }
+function prodCodes(p) { return p && Array.isArray(p.barcodes) && p.barcodes.length ? p.barcodes : (p && p.barcode ? [p.barcode] : []); }
+function productDiff(b, v) {
+  const f = Object.keys(PRODUCT_WORDS).filter(k => !prodSame(b && b[k], v && v[k])).slice(0, 4)
+    .map(k => PRODUCT_WORDS[k] + ' ' + smShow(prodNum(b && b[k])) + ' → ' + smShow(prodNum(v[k])));
+  return f.length ? ' (' + f.join(', ') + ')' : '';
+}
+function mergeProduct(x, b, m, t, master) {
+  b = b || {};
+  const name = m.n || m.name || t.n || t.name || '', id = 'product:' + name.trim().toLowerCase() + '.', out = {};
+  const grouped = new Set([].concat(...Object.values(PRODUCT_GROUPS)));
+  // Opening Variance writes the period's cost onto the product without a history entry: not a decision.
+  const derived = p => prodSame(p.costHistory, b.costHistory) && prodSame(p.cost, b.cost);
+  [...new Set([...Object.keys(m), ...Object.keys(t), ...Object.keys(PRODUCT_GROUPS)])].forEach(k => {
+    if (grouped.has(k) || k === 'barcode' || k === 'barcodes') return;
+    let v;
+    if (PRODUCT_QUIET.includes(k) || (k === 'density' && !master)) v = smQuiet(b[k], m[k], t[k]);
+    else if (prodSame(m[k], b[k])) v = t[k];
+    else if (prodSame(t[k], b[k]) || prodSame(m[k], t[k])) v = m[k];
+    else if (k === 'costPrice' && derived(m)) v = t[k];
+    else if (k === 'costPrice' && derived(t)) v = m[k];
+    else v = smAsk(x, id + k, name + ': ' + (PRODUCT_WORDS[k] || k) + (master ? ', on the shared product list' : ''), prodNum(m[k]), prodNum(t[k])) === 'mine' ? m[k] : t[k];
+    if (v !== undefined) out[k] = v;
+    if (PRODUCT_GROUPS[k]) {
+      const from = prodSame(v, t[k]) && !(prodSame(m[k], t[k]) && !prodSame(m[k], b[k])) ? t : m;
+      PRODUCT_GROUPS[k].forEach(g => { if (from[g] !== undefined) out[g] = from[g]; });
+      if (k === 'costPrice' && Array.isArray(m.costHistory) && Array.isArray(t.costHistory)) {
+        const other = (from === t ? m : t).costHistory, mine = from.costHistory.map(smKey), was = (b.costHistory || []).map(smKey);
+        const extra = other.filter(h => !mine.includes(smKey(h)) && !was.includes(smKey(h)));
+        if (extra.length) out.costHistory = (b.costHistory || []).concat(extra, from.costHistory.slice((b.costHistory || []).length));
+      }
+    }
+  });
+  const codes = smSet(prodCodes(b), prodCodes(m), prodCodes(t));
+  if (m.barcodes || t.barcodes || codes.length > 1) out.barcodes = codes;
+  if (m.barcode !== undefined || t.barcode !== undefined || codes.length)
+    out.barcode = codes.includes(m.barcode) ? m.barcode : codes.includes(t.barcode) ? t.barcode : (codes[0] || '');
+  if (!master && (out.pc !== undefined || out.pcv !== undefined)) {
+    const cps = out.serveVol > 0 && out.costPrice > 0 && out.unitVol > 0 ? out.costPrice / (out.unitVol / out.serveVol) : 0;
+    const pour = cps > 0 && out.sellPrice > 0 ? Math.round(cps / out.sellPrice * 100) : 0, gp = pour > 0 ? 100 - pour : 0;
+    out.pc  = pour > 0 ? pour + '%' : '—';
+    out.pcv = gp >= 72 ? 'var-ok' : gp >= 60 ? 'var-warn' : gp > 0 ? 'var-alert' : 'var-ok';
+  }
+  return out;
+}
+
+// ── a period ──────────────────────────────────────────────────────────────────────────────
+const SESSION_QUIET = ['id', 'seq', 'prevId', 'nextId', 'varRows', 'overallVariancePct', 'closeDate', 'reclosedAt', '_preReopen', 'label', 'openDate', 'periodDays', 'status'];
+const SALES_PARTS   = ['sales', 'salesRows', 'salesFilename', 'salesVoids', 'salesWaste'];
+// An invoice is stored twice: in the venue's list, and line by line in its period's purchases. Which side
+// each invoice comes from is decided once, here, so the two never disagree. x.inv: ref → 'mine' | 'theirs'
+// (take that side whole) | 'gone' (deleted on one side; on the other at most its PDF link moved).
+function invoiceSides(x, b, m, t) {
+  x.inv = new Map();
+  const index = l => new Map((l || []).filter(d => d && d.r).map(d => [d.r, d]));
+  const rest = d => { const o = Object.assign({}, d); delete o.pdfUrl; return o; };
+  const B = index(b), M = index(m), T = index(t);
+  [...new Set([...B.keys(), ...M.keys(), ...T.keys()])].forEach(ref => {
+    const o = B.get(ref), mine = M.get(ref), theirs = T.get(ref);
+    if (mine && theirs) {
+      if (smSame(rest(mine), rest(theirs)) || (o && (smSame(rest(mine), rest(o)) || smSame(rest(theirs), rest(o))))) return;
+      const side = smAsk(x, 'invoice:' + ref, 'Invoice ' + ref, rest(mine), rest(theirs), deliveryLine);
+      if (x.chosen.has('invoice:' + ref)) x.inv.set(ref, side);
+    } else if (o && (mine || theirs))
+      x.inv.set(ref, smSame(rest(mine || theirs), rest(o)) ? 'gone' : mine ? 'mine' : 'theirs');
+  });
+}
+function purchaseRefs(e) { return e.byRef || (e.invoiceRef ? { [e.invoiceRef]: e.qty } : null); }
+// `into`, with this invoice's lines exactly as `from` has them.
+function withInvoiceOf(into, from, ref) {
+  const out = Object.assign({}, into || {});
+  [...new Set([...Object.keys(out), ...Object.keys(from || {})])].forEach(name => {
+    const q = ((from || {})[name] && purchaseRefs(from[name]) || {})[ref], e = out[name], refs = e ? purchaseRefs(e) : {};
+    if (!refs || (q === undefined && !(ref in refs))) return;
+    const byRef = Object.assign({}, refs);
+    if (q === undefined) delete byRef[ref]; else byRef[ref] = q;
+    if (!Object.keys(byRef).length) { delete out[name]; return; }
+    const n = Object.assign({}, e || from[name], { byRef: byRef, qty: Object.values(byRef).reduce((a, v) => a + (Number(v) || 0), 0) });
+    if (!(n.invoiceRef in byRef)) n.invoiceRef = Object.keys(byRef).pop();
+    out[name] = n;
+  });
+  return out;
+}
+function mergePurchases(x, b, m, t) {
+  (x.inv || new Map()).forEach((side, ref) => {
+    if (side === 'gone') return;
+    const from = side === 'mine' ? m : t;
+    b = withInvoiceOf(b, from, ref); m = withInvoiceOf(m, from, ref); t = withInvoiceOf(t, from, ref);
+  });
+  return smMap(x, b, m, t, k => k, (name, bb, mm, tt) => {
+    const rb = purchaseRefs(bb) || {}, rm = purchaseRefs(mm), rt = purchaseRefs(tt);
+    if (!rm || !rt || !smSame(mm.unit, tt.unit) || !smSame(mm.caseSize, tt.caseSize))
+      return smOne(x, 'purchase:' + name, name + ': purchased this period', bb, mm, tt);
+    const byRef = {};
+    let usedMine = false;
+    [...new Set([...Object.keys(rm), ...Object.keys(rt)])].forEach(r => {
+      const v = smItem(smCtx(), r, rb[r], rm[r], rt[r], (q, a, c) => smAsk(x, 'invoice:' + r, 'Invoice ' + r, a, c, q2 => name + ' × ' + q2) === 'mine' ? a : c);
+      if (v === undefined) return;
+      byRef[r] = v;
+      if (!smSame(rm[r], rb[r]) && smSame(v, rm[r])) usedMine = true;
+    });
+    if (!Object.keys(byRef).length) return undefined;
+    const out = Object.assign({}, usedMine && smSame(tt.costPrice, bb.costPrice) ? mm : tt, { byRef: byRef });
+    out.qty = Object.values(byRef).reduce((s, q) => s + (Number(q) || 0), 0);
+    if (!(out.invoiceRef in byRef)) out.invoiceRef = Object.keys(byRef).pop();
+    return out;
+  });
+}
+function salesLine(s) {
+  const rows = s.salesRows || [], n = rows.reduce((a, r) => a + (Number(r.qty) || 0), 0), $ = rows.reduce((a, r) => a + (Number(r.rev) || 0), 0);
+  return rows.length ? rows.length + ' lines, ' + Math.round(n * 100) / 100 + ' sold, $' + $.toFixed(2) + (s.salesFilename ? ' (' + s.salesFilename + ')' : '') : 'no sales';
+}
+function mergeSales(x, id, b, m, t, out) {
+  const part = s => { const o = {}; SALES_PARTS.forEach(k => { if (s[k] !== undefined) o[k] = s[k]; }); return o; };
+  const B = part(b), M = part(m), T = part(t), names = s => (s.salesRows || []).map(r => r.p).join('|');
+  let pick = smSame(M, B) ? T : smSame(T, B) || smSame(M, T) ? M : null;
+  if (!pick && names(M) === names(B) && names(T) === names(B) && (B.salesRows || []).length
+      && smSame(M.salesFilename, B.salesFilename) && smSame(T.salesFilename, B.salesFilename)) {
+    // The same import on both: only quantities were edited. Line by line, and each product's total follows.
+    pick = Object.assign({}, T, { sales: smCopy(T.sales || {}) });
+    pick.salesRows = T.salesRows.map((tr, i) => {
+      const br = B.salesRows[i], mr = M.salesRows[i];
+      const v = smOne(x, id + '.sold.' + i, tr.p + ': quantity sold', br, mr, tr, r => (r.qty || 0) + ' sold');
+      if (v === mr && !smSame(mr, tr)) {
+        const tot = pick.sales[matchPOSNameToProduct(tr.p, tr.plu, x.products || []) || tr.p];
+        if (tot) { tot.qty = +((tot.qty || 0) + (mr.qty || 0) - (tr.qty || 0)).toFixed(6); tot.revenue = +((tot.revenue || 0) + (mr.rev || 0) - (tr.rev || 0)).toFixed(2); }
+      }
+      return v;
+    });
+  }
+  if (!pick) pick = smAsk(x, id + '.sales', 'Sales for ' + (t.label || 'this period'), M, T, salesLine) === 'mine' ? M : T;
+  SALES_PARTS.forEach(k => { delete out[k]; });
+  Object.assign(out, pick);
+}
+function mergeSession(x, b, m, t) {
+  const out = {}, id = 'period:' + (t.id || m.id), when = t.label ? ' (' + t.label + ')' : '';
+  [...new Set([...Object.keys(m), ...Object.keys(t)])].forEach(k => {
+    if (SALES_PARTS.includes(k)) return;
+    let v;
+    if (SESSION_QUIET.includes(k)) v = smQuiet(b[k], m[k], t[k]);
+    else if (k === 'closing' || k === 'opening')
+      v = smMap(x, b[k], m[k], t[k], n => n, (n, bb, mm, tt) => smOne(x, id + '.' + k + '.' + n, n + ': ' + k + ' count' + when, bb, mm, tt));
+    else if (k === 'purchases') v = mergePurchases(x, b[k], m[k], t[k]);
+    else if (Array.isArray(m[k]) || Array.isArray(t[k])) v = smSet(b[k], m[k], t[k]);
+    else v = smOne(x, id + '.' + k, k + when, b[k], m[k], t[k]);
+    if (v !== undefined) out[k] = v;
+  });
+  mergeSales(x, id, b, m, t, out);
+  return out;
+}
+
+// ── the venue record (its periods are combined on their own) ───────────────────────────────────
+const VENUE_QUIET = ['id', 'lastAudit', 'lastDepletion', 'varRows', 'metrics', 'insightPrev', 'stats', 'variance', 'varStatus',
+  'auditsMonth', 'alert', 'alertType', 'prog', 'audits', '_nextPeriodStart', 'initials'];
+function deliveryLine(d) { return (d.s ? d.s + ', ' : '') + (d.t || '') + ', ' + ((d.lines || []).length) + ' lines'; }
+function mergeDelivery(x, b, m, t) {
+  const rest = d => { const o = Object.assign({}, d); delete o.pdfUrl; return o; };
+  const v = smOne(x, 'invoice:' + (m.r || t.r), 'Invoice ' + (m.r || t.r), rest(b), rest(m), rest(t), deliveryLine);
+  const pdf = smQuiet(b.pdfUrl, m.pdfUrl, t.pdfUrl);
+  return pdf === undefined ? v : Object.assign({}, v, { pdfUrl: pdf });
+}
+function mergeInfo(x, b, m, t) {
+  return smMap(x, b, m, t, k => k, (k, bb, mm, tt) => {
+    if (!Array.isArray(mm) || !Array.isArray(tt)) return smOne(x, 'info:' + k, 'Client info: ' + (k === 'notes' ? 'auditor notes' : k), bb, mm, tt);
+    const B = Array.isArray(bb) ? bb : [];
+    if (mm.length !== tt.length || B.length !== mm.length) return smOne(x, 'info:' + k, 'Client info: ' + k, bb, mm, tt);
+    return mm.map((row, i) => {
+      if (!row || typeof row !== 'object') return smOne(x, 'info:' + k + i, 'Client info: ' + k, B[i], row, tt[i]);
+      const o = {};
+      [...new Set([...Object.keys(row), ...Object.keys(tt[i] || {})])].forEach(f => {
+        const v = smOne(x, 'info:' + k + i + f, 'Client info: ' + (row.label || row.name || k), (B[i] || {})[f], row[f], (tt[i] || {})[f]);
+        if (v !== undefined) o[f] = v;
+      });
+      return o;
+    });
+  });
+}
+function mergeVenue(x, b, m, t) {
+  const out = {};
+  [...new Set([...Object.keys(m), ...Object.keys(t)])].forEach(k => {
+    if (k === 'auditSessions') return;
+    let v;
+    if (VENUE_QUIET.includes(k)) v = smQuiet(b[k], m[k], t[k]);
+    else if (k === 'products')
+      v = smList(x, b[k], m[k], t[k], p => String(p.n || p.name || '').trim().toLowerCase(), p => p.n || p.name, (bb, mm, tt) => mergeProduct(x, bb, mm, tt), productDiff);
+    else if (k === 'deliveries') {
+      const left = l => (l || []).filter(d => !(d && x.inv && x.inv.get(d.r) === 'gone'));
+      v = smList(x, b[k], left(m[k]), left(t[k]), d => String(d.r || smKey(d)), d => 'Invoice ' + (d.r || '?'), (bb, mm, tt) => mergeDelivery(x, bb, mm, tt));
+    }
+    else if (k === 'invoiceArchive') v = smList(x, b[k], m[k], t[k], d => String(d.r || smKey(d)), d => 'Archived invoice ' + (d.r || '?'), (bb, mm, tt) => smOne(x, 'archive:' + mm.r, 'Archived invoice ' + mm.r, bb, mm, tt, deliveryLine));
+    else if (k === 'suppliers') v = smList(x, b[k], m[k], t[k], s => String((s && s.name) || smKey(s)).toLowerCase(), s => (s && s.name) || 'supplier',
+      (bb, mm, tt) => { const o = {}; [...new Set([...Object.keys(mm), ...Object.keys(tt)])].forEach(f => { const w = smOne(x, 'supplier:' + mm.name + '.' + f, 'Supplier ' + mm.name + ': ' + f, (bb || {})[f], mm[f], tt[f]); if (w !== undefined) o[f] = w; }); return o; });
+    else if (k === 'recipes') v = smMap(x, b[k], m[k], t[k], n => 'Recipe ' + n, (n, bb, mm, tt) => smOne(x, 'recipe:' + n, 'Recipe for ' + n, bb, mm, tt, r => ((r && r.ingredients) || []).map(i => i.product + ' ' + i.qty + (i.unit || '')).join(', ') || smShow(r)));
+    else if (k === 'info') v = m[k] && t[k] ? mergeInfo(x, b[k], m[k], t[k]) : smOne(x, 'info', 'Client info', b[k], m[k], t[k]);
+    else if (k === '_salesBlacklist') { v = {}; const g = s => s || {}; ['cats', 'products'].forEach(f => { v[f] = smSet(g(b[k])[f], g(m[k])[f], g(t[k])[f]); }); }
+    else if (Array.isArray(m[k]) || Array.isArray(t[k])) v = smSet(b[k], m[k], t[k]);
+    else v = smOne(x, 'venue:' + k, 'Venue ' + k, b[k], m[k], t[k]);
+    if (v !== undefined) out[k] = v;
+  });
+  return out;
+}
+
+// ── asking ────────────────────────────────────────────────────────────────────────────────
+let _pickAsk = null, _pickTail = Promise.resolve();
+function askPicks(asks) {
+  const run = _pickTail.then(() => {
+    asks = asks.filter(a => !_picks.has(a.sig));
+    if (!asks.length) return null;
+    return new Promise(done => { _pickAsk = { asks: asks, sides: asks.map(() => ''), done: done }; pickRender(); });
+  });
+  _pickTail = run.catch(() => {});
+  return run;
+}
+function pickRender() {
+  let o = document.getElementById('pick-overlay');
+  if (o) o.remove();
+  if (!_pickAsk) return;
+  o = document.createElement('div');
+  o.id = 'pick-overlay';
+  o.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;padding:20px;';
+  const h = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const box = (i, side, title, v) => '<label style="flex:1;min-width:200px;display:block;cursor:pointer;text-transform:none;letter-spacing:normal;border:1px solid '
+    + (_pickAsk.sides[i] === side ? 'var(--accent)' : 'var(--border2)') + ';border-radius:10px;padding:10px 12px;background:var(--bg3);">'
+    + '<span style="font-size:11px;color:var(--text3);"><input type="radio" name="pick-' + i + '" style="width:auto;margin:0 6px 0 0;"' + (_pickAsk.sides[i] === side ? ' checked' : '')
+    + ' onchange="pickChoose(' + i + ',\'' + side + '\')">' + title + '</span><span style="display:block;margin-top:5px;font-size:14px;color:var(--text);overflow-wrap:anywhere;">' + h(v) + '</span></label>';
+  const left = _pickAsk.sides.filter(s => !s).length;
+  o.innerHTML = '<div role="dialog" aria-modal="true" style="background:var(--bg2);border:1px solid var(--border2);border-radius:14px;max-width:680px;width:100%;max-height:86vh;overflow:auto;padding:22px;">'
+    + '<div style="font-size:17px;font-weight:700;color:var(--text);">Changed on another device too</div>'
+    + '<div style="font-size:13px;color:var(--text3);margin:6px 0 16px;">The same thing was changed here and on another device. Pick which one to keep. Nothing is overwritten until you choose.</div>'
+    + _pickAsk.asks.map((a, i) => '<div style="margin-bottom:16px;"><div style="font-size:13px;font-weight:600;color:var(--text);margin-bottom:7px;">' + h(a.label)
+      + '</div><div style="display:flex;gap:10px;flex-wrap:wrap;">' + box(i, 'theirs', 'Saved on the other device', a.theirs) + box(i, 'mine', 'Yours, not saved yet', a.mine) + '</div></div>').join('')
+    + '<button class="btn btn-primary" style="width:100%;padding:12px;" onclick="pickDone()"' + (left ? ' disabled' : '') + '>'
+    + (left ? left + ' left to pick' : 'Save my choices') + '</button></div>';
+  document.body.appendChild(o);
+}
+function pickChoose(i, side) { if (_pickAsk) { _pickAsk.sides[i] = side; pickRender(); } }
+function pickDone() {
+  if (!_pickAsk || _pickAsk.sides.some(s => !s)) return;
+  const p = _pickAsk;
+  p.asks.forEach((a, i) => _picks.set(a.sig, p.sides[i]));
+  _pickAsk = null;
+  pickRender();
+  p.done(null);
+}
+// Combine, asking until nothing is left to ask. merge(ctx) must be pure; it runs again after every answer.
+async function smResolve(merge) {
+  for (;;) {
+    const x = smCtx(), v = merge(x);
+    if (!x.asks.length) return { v: v, x: x };
+    await askPicks(x.asks);
+  }
+}
+
+// ── reading a venue again and combining ─────────────────────────────────────────────────────
+// Every read-and-combine of one venue waits for the one before it.
+const _syncTail = new Map();
+function syncVenue(slug) {
+  const run = (_syncTail.get(slug) || Promise.resolve()).then(() => syncVenueNow(slug));
+  _syncTail.set(slug, run.catch(() => {}));
+  return run;
+}
+function savePending(key) { const it = _saveItems.get(key); return !!it && (it.inflight > 0 || !!it.failed); }
+// → { ok, closed, res, changed }: closed = why what is being saved must be refused; res = the read that failed.
+async function syncVenueNow(slug) {
+  const c = clients.find(v => clientSlug(v) === slug);
+  if (!c) return { ok: true };
+  const q = encodeURIComponent(slug);
+  const cr = await DB.getResult('ap_clients', '?slug=eq.' + q);
+  if (!cr.ok) return { ok: false, res: cr };
+  if (!cr.rows.length) return { ok: false, res: { ok: false, reason: 'norows', status: 200 } };
+  const sr = await DB.getResult('ap_audit_sessions', '?client_slug=eq.' + q);
+  if (!sr.ok) return { ok: false, res: sr };
+  // What it was compared with: the row last held, or the row itself if it is one this app sent (its answer
+  // is still on the way, or was lost). Nothing in it is another device's then.
+  const parse = (key, row) => { if (row && saveSame(key, row.data)) return row.data; const b = _base.get(key); return b ? JSON.parse(b.json) : null; };
+  const newer = (key, row) => { const b = _base.get(key); return !(b && b.at && row.updated_at && row.updated_at < b.at); };
+  const ck = 'client:' + slug, crow = cr.rows[0], cb = parse(ck, newer(ck, crow) && crow) || {};
+  const ct = newer(ck, crow) ? crow.data : cb;
+  const rows = sr.rows.map(r => { const key = 'session:' + r.session_id; const fresh = newer(key, r); return { id: r.session_id, key: key, row: r, b: parse(key, fresh && r), t: fresh ? r.data : parse(key) }; });
+
+  const plan = x => {
+    x.products = c.products;
+    x.resave = [];
+    invoiceSides(x, cb.deliveries, c.deliveries, ct.deliveries);
+    const mineToo = [...x.inv.values()].includes('mine');
+    const list = [], mine = (c.auditSessions || []).filter(Boolean);
+    let closed = '';
+    rows.forEach(r => {
+      const m = mine.find(s => s.id === r.id);
+      if (!m || !savePending(r.key) || smSame(m, r.b)) {      // nothing of mine waiting: theirs
+        // …unless an invoice of mine was picked over theirs: its purchase lines come with it, and are saved.
+        const own = mineToo && m && r.b && !isClosedSession(r.t) ? mergePurchases(x, r.b.purchases, m.purchases, r.t.purchases) : null;
+        if (own && !smSame(own, r.t.purchases)) { list.push(Object.assign({}, r.t, { purchases: own })); x.resave.push(r.id); }
+        else list.push(r.t);
+        return;
+      }
+      if (!r.b || smSame(r.t, r.b)) { list.push(m); return; }
+      if (smSame(m, r.t)) { list.push(r.t); return; }
+      if (r.t.status !== r.b.status || isClosedSession(r.t) || m.status !== r.b.status)
+        closed = closed || (r.t.status === r.b.status ? PERIOD_CHANGED_TEXT
+          : r.t.status === 'reopened' ? PERIOD_REOPENED_TEXT : PERIOD_CLOSED_TEXT);
+      list.push(mergeSession(x, r.b, m, r.t));
+    });
+    const fresh = mine.filter(s => !rows.some(r => r.id === s.id));
+    if (fresh.some(s => savePending('session:' + s.id) && !isClosedSession(s)) && rows.some(r => !r.b && !isClosedSession(r.t)))
+      closed = closed || PERIOD_EXISTS_TEXT;
+    // An invoice added, changed or removed here, in a period that has been closed elsewhere since.
+    if (savePending(ck)) {
+      const flat = d => { const o = Object.assign({}, d); delete o.pdfUrl; return smKey(o); };
+      const was = new Map((cb.deliveries || []).map(d => [d.r, d])), now = new Map((c.deliveries || []).map(d => [d.r, d]));
+      [...new Set([...was.keys(), ...now.keys()])].forEach(ref => {
+        const o = was.get(ref), n = now.get(ref);
+        if (o && n && flat(o) === flat(n)) return;
+        const pid = resolveDeliveryPeriod(c, n || o), r = rows.find(y => y.id === pid);
+        if (r && r.b && !isClosedSession(r.b) && isClosedSession(r.t)) closed = closed || PERIOD_CLOSED_TEXT;
+      });
+    }
+    return { closed: closed, sessions: list.concat(fresh), venue: mergeVenue(x, cb, c, ct) };
+  };
+  const first = plan(smCtx());
+  if (first.closed) return { ok: false, closed: first.closed };
+  const done = await smResolve(plan);
+  if (done.v.closed) return { ok: false, closed: done.v.closed };
+  const theirsNew = !smSame(ct, cb) || rows.some(r => !r.b || !smSame(r.t, r.b));
+  adoptVenue(c, done.v.venue, done.v.sessions);
+  if (newer(ck, crow)) baseSet(ck, crow.updated_at, crow.data);
+  rows.forEach(r => { if (newer(r.key, r.row)) baseSet(r.key, r.row.updated_at, r.row.data); });
+  done.x.kept.forEach(t => saveNote(t, 'info'));
+  done.x.resave.map(id => c.auditSessions.find(s => s.id === id)).filter(Boolean)
+    .forEach(s => saveAndReport('The invoice lines of ' + formatSessionLabel(s), () => dbSaveSession(c, s)));
+  if (theirsNew) { showPersistToast(COMBINED_TEXT); syncRepaint(c); }
+  return { ok: true, changed: theirsNew };
+}
+// Put the combined venue into the SAME objects, so everything already pointing at them stays right.
+function adoptVenue(c, venue, sessions) {
+  const fill = (dst, src) => { if (dst === src) return dst; const v = smCopy(src);
+    Object.keys(dst).forEach(k => { if (!(k in v)) delete dst[k]; });
+    Object.keys(v).forEach(k => { if (!smSame(dst[k], v[k]) || !(k in dst)) dst[k] = v[k]; });   // untouched lists stay the same lists
+    return dst; };
+  const nameOf = p => String((p && (p.n || p.name)) || '').trim().toLowerCase();
+  const editing = prodEditIdx >= 0 && activeClient === c ? (c.products || [])[prodEditIdx] : null;
+  const olds = (c.products || []).slice(), used = new Set();
+  const products = (venue.products || []).map(p => {
+    const o = olds.find(x => !used.has(x) && (x === p || nameOf(x) === nameOf(p)));
+    if (!o) return smCopy(p);
+    used.add(o); return fill(o, p);
+  });
+  const refs = l => (l || []).map(d => d.r).join('|'), moved = refs(c.deliveries) !== refs(venue.deliveries);
+  const periods = sessions.map(s => { const o = (c.auditSessions || []).find(x => x && x.id === s.id); return o ? fill(o, s) : smCopy(s); });
+  Object.keys(c).forEach(k => { if (!(k in venue) && k !== 'auditSessions') delete c[k]; });
+  Object.keys(venue).forEach(k => { if (k !== 'products' && !smSame(c[k], venue[k])) c[k] = smCopy(venue[k]); });
+  if (venue.products || c.products) c.products = products;
+  c.auditSessions = periods;
+  backfillAndSortSessions(c);
+  mergeMasterDensity([c]);
+  if (activeClient === c) {
+    if (editing) prodEditIdx = c.products.indexOf(editing);
+    // These forms point at invoices by position.
+    if (moved) ['invoice-edit-overlay', 'invoice-view-overlay', 'invoice-remove-overlay'].forEach(id => document.getElementById(id)?.remove());
+  }
+}
+function syncRepaint(c) {
+  renderOverview();
+  if (activeClient !== c) return;
+  if (viewedPeriodId && !c.auditSessions.some(s => s.id === viewedPeriodId)) viewedPeriodId = null;
+  updateAuditPeriodCtx(c);
+  salesLoaded = false;
+  window._importedSalesRows = null;
+  rehydrateSalesFromSession();
+  const page = document.querySelector('.page.active')?.id?.replace('page-', '');
+  // Never redraw a page over something half typed.
+  if (!page || ['overview', 'stocktake', 'finalise'].includes(page) || ciEditing || document.querySelector('.modal-overlay.open')) return;
+  renderPage(page);
+}
+
+// ── the one conditional save ─────────────────────────────────────────────────────────────────
+function saveSame(key, data) { const k = smKey(data); return (_sent.get(key) || []).includes(k); }
+// spec: { key, table, col, val, row() → the row as it stands now, venue: slug | merge(theirs, base) }
+async function saveCond(spec) {
+  const where = '?' + spec.col + '=eq.' + encodeURIComponent(spec.val);
+  for (let i = 0; i < 8; i++) {
+    const b = _base.get(spec.key);
+    if (!b && spec.key.startsWith('session:')) {        // a new period: is there one already?
+      const s = await syncVenue(spec.venue);
+      if (!s.ok) return s.closed ? { ok: false, reason: 'closed', status: 0, text: s.closed } : s.res;
+      if (_base.get(spec.key)) continue;
+    }
+    const row = spec.row(), json = JSON.stringify(row.data);
+    const sent = _sent.get(spec.key) || [];
+    _sent.set(spec.key, sent.concat(smKey(row.data)).slice(-4));
+    let res;
+    if (b) res = await DB.patchResult(spec.table, where + '&updated_at=' + (b.at ? 'eq.' + encodeURIComponent(b.at) : 'is.null'), { data: row.data });
+    else if (spec.table === 'ap_clients') return DB.patchResult(spec.table, where, { data: row.data });   // never loaded: as r108
+    else res = await DB.insertResult(spec.table, row);
+    if (res.ok) { baseSet(spec.key, (res.rows[0] || {}).updated_at || (b && b.at), json); return res; }
+    if (!(b ? res.reason === 'norows' : res.reason === 'http' && res.status === 409)) return res;
+    // Not this version any more, or not allowed. The row itself says which.
+    const now = await DB.getResult(spec.table, where);
+    if (!now.ok) return now;
+    const got = now.rows[0];
+    if (!got || (b && (got.updated_at || null) === b.at)) return b ? res : { ok: false, reason: 'norows', status: 200, rows: [] };
+    if (saveSame(spec.key, got.data)) { baseSet(spec.key, got.updated_at, got.data); continue; }   // my own save, whose answer was lost
+    const held = _base.get(spec.key);
+    if ((held && held.at) !== (b && b.at)) continue;    // combined meanwhile, by another save of this venue
+    if (typeof spec.venue === 'string') {
+      const s = await syncVenue(spec.venue);
+      if (!s.ok) return s.closed ? { ok: false, reason: 'closed', status: 0, text: s.closed } : s.res;
+      if (!_base.get(spec.key)) return { ok: false, reason: 'norows', status: 200, rows: [] };
+    } else await spec.merge(got, b ? JSON.parse(b.json) : null);
+  }
+  return { ok: false, reason: 'http', status: 409 };    // another device keeps saving it: Retry
+}
+
+// ── before Finalise, roll over, reopen and re-close ────────────────────────────────────────────
+// Look at the stored period first. true = go on. If the look fails, go on too: the save itself still checks.
+let _phaseBusy = false;
+async function phaseCheck(sess, strict) {
+  const c = activeClient;
+  if (!c || authIsSignedOut() || dbIsDown()) return true;
+  if (_phaseBusy) return false;
+  _phaseBusy = true;
+  try {
+    const slug = clientSlug(c), q = _saveLanes.get('@' + slug);
+    if (q) await q.tail;
+    if (!sess) {                                        // this would be the venue's first period
+      await syncVenue(slug);
+      if (activeClient !== c) return false;
+      if (!(c.auditSessions || []).length) return true;
+      saveNote(PERIOD_EXISTS_TEXT, 'bad');
+      closeModal('finaliseModal');
+      return false;
+    }
+    const id = sess.id, status = sess.status, was = smKey(sess), opened = (c.auditSessions || []).length;
+    const r = await syncVenue(slug);
+    if (activeClient !== c) return false;
+    if (!r.ok) { if (r.closed) { saveNote(r.closed, 'bad'); closeModal('finaliseModal'); } return !r.closed; }
+    const now = (c.auditSessions || []).find(s => s && s.id === id);
+    let text = '';
+    if (!now || now.status !== status) text = now && now.status === 'reopened' ? PERIOD_REOPENED_TEXT : PERIOD_CLOSED_TEXT;
+    else if (strict && (smKey(now) !== was || c.auditSessions.length !== opened)) text = PERIOD_CHANGED_TEXT;
+    if (!text) return true;
+    saveNote(text, 'bad');
+    closeModal('finaliseModal');
+    renderPage(document.querySelector('.page.active')?.id?.replace('page-', '') || 'finalise');
+    return false;
+  } finally { _phaseBusy = false; }
+}
+
+// A form opened before another device's change came in: combine it with the row as it is now.
+function formMerge(base, mine, now, merge, go) {
+  if (!base || smSame(base, now)) { go(mine); return null; }
+  const x = smCtx(), v = merge(x, base, mine, now);
+  if (!x.asks.length) { go(v); return null; }
+  return smResolve(y => merge(y, base, mine, now)).then(r => go(r.v));
+}
+
 // ap_master_products is the single source of truth for density, and density is the ONLY field the master
 // overrides in a venue. Shared by the load (r18) and by restoreVenue. Returns how many it changed.
 function mergeMasterDensity(list) {
@@ -18811,14 +19551,17 @@ function mergeMasterDensity(list) {
 
 
 // Load everything from Supabase on startup
-function purgeGhostPurchases() {
+// r109 — `only` (a slug) and `settled` serve the automatic clear-out below.
+function purgeGhostPurchases(only, settled) {
   // Only remove session.purchases whose invoiceRef doesn't exist in c.deliveries at all.
   // Keep entries for active invoices even if delivery lines are empty (used as fallback).
   // Returns how many periods it changed (and saved).
   let cleared = 0;
   clients.forEach(c => {
+    if (only && clientSlug(c) !== only) return;
     const activeRefs = new Set((c.deliveries||[]).map(d=>d.r).filter(Boolean));
     (c.auditSessions||[]).forEach(sess => {
+      if (settled && !ghostSettled(sess)) return;
       // FIX (r61) — closed periods are IMMUTABLE: their frozen purchase snapshots must
       // reproduce historical variance regardless of the live delivery list, so the
       // ghost purge only ever touches OPEN sessions.
@@ -18842,9 +19585,33 @@ function purgeGhostPurchases() {
   });
   return cleared;
 }
+// r109 — an invoice import stores the period first and the venue record a moment later. A load that lands
+// between the two sees purchases with no invoice, and used to delete them. So the automatic clear-out reads
+// the venue again first, and leaves alone a period that was saved in the last two minutes.
+function ghostSettled(sess) {
+  const b = _base.get('session:' + sess.id), at = b && b.at ? Date.parse(b.at) : NaN;
+  return !(Date.now() - at < 120000);
+}
+function hasGhosts(c) {
+  const refs = new Set((c.deliveries || []).map(d => d.r).filter(Boolean));
+  return (c.auditSessions || []).some(s => s && !isClosedSession(s) && ghostSettled(s)
+    && Object.values(s.purchases || {}).some(p => p && p.invoiceRef && !refs.has(p.invoiceRef)));
+}
+let _ghostBusy = false;
+async function autoPurgeGhosts() {
+  if (_ghostBusy) return;
+  _ghostBusy = true;
+  try {
+    for (const slug of clients.filter(hasGhosts).map(clientSlug)) {
+      const r = await syncVenue(slug);
+      if (r.ok) await saveAndReport('Clearing ghost purchases', () => purgeGhostPurchases(slug, true));
+    }
+  } finally { _ghostBusy = false; }
+}
 // The Variance page's button.
-function clearGhostPurchasesNow() {
+async function clearGhostPurchasesNow() {
   if (refuseWriteBackendDown('Clearing ghost purchases')) return;
+  if (activeClient) await syncVenue(clientSlug(activeClient));
   let n = 0;
   saveAndReport('Clearing ghost purchases', () => { n = purgeGhostPurchases(); },
     () => showPersistToast(n ? '✓ Ghost purchases cleared' : 'No ghost purchases found'));
@@ -18867,6 +19634,7 @@ async function dbLoadAll() {
     const [masterRes] = await Promise.all([DB.getResult('ap_master_products', '?order=id.asc'), refreshOwnerFlag()]);
     const dbMaster  = masterRes.ok ? masterRes.rows : null;
     if(dbMaster && dbMaster.length) {
+      dbMaster.forEach(row => baseRow('master:', 'slug', row));   // r109 — the version of every row, before anything touches it
       masterProducts = dbMaster.map(r=>r.data).filter(Boolean);
     }
 
@@ -18904,6 +19672,7 @@ async function dbLoadAll() {
     if (dbClients && dbClients.length) {
       dbClients.forEach(row => {
         if(!row.data || (!row.data.id && !row.data.name)) return; // skip invalid rows
+        baseRow('client:', 'slug', row);
         const existing = clients.findIndex(c => clientSlug(c) === row.slug);
         if (existing >= 0) {
           clients[existing] = row.data;
@@ -18940,6 +19709,7 @@ async function dbLoadAll() {
       dbSessions.forEach(row => {
         const c = clients.find(c => clientSlug(c) === row.client_slug);
         if (c) {
+          baseRow('session:', 'session_id', row);
           if (!c.auditSessions) c.auditSessions = [];
           const idx = c.auditSessions.findIndex(s => s.id === row.session_id);
           if (idx >= 0) c.auditSessions[idx] = row.data;
@@ -18961,8 +19731,8 @@ async function dbLoadAll() {
       const changed = backfillAndSortSessions(c);
       if (changed) {
         saveAndReport('Period order for ' + (c.name || clientSlug(c)), () => {
-          dbSaveClient(c);
           (c.auditSessions || []).forEach(s => dbSaveSession(c, s));
+          dbSaveClient(c);
         });
       }
     });
@@ -18972,6 +19742,7 @@ async function dbLoadAll() {
     const dbBatches  = batchesRes.ok ? batchesRes.rows : null;
     if (dbBatches && dbBatches.length && dbBatches[0].data) {
       batches = dbBatches[0].data;
+      baseSet('batches', dbBatches[0].updated_at, batches);
     }
     _batchesLoaded    = batchesRes.ok;   // r108 — a list that did not load must never be saved over the stored one
     _loadFail.batches = batchesRes.ok ? null : { reason: batchesRes.reason, status: batchesRes.status };
@@ -18995,7 +19766,7 @@ async function dbLoadAll() {
       if(realClient) selectClientOnly(realClient.id);
     }
     // Purge ghost session.purchases whose invoiceRef no longer exists in deliveries
-    saveAndReport('Clearing ghost purchases', () => purgeGhostPurchases());
+    autoPurgeGhosts();
     // Re-render current page with fresh data
     const curPage = document.querySelector('.page.active')?.id?.replace('page-','');
     if(curPage && curPage !== 'overview' && activeClient) renderPage(curPage);
@@ -19595,7 +20366,7 @@ function showSupabaseSetup() {
 // Build stamp — open DevTools console (F12) and check this matches the latest
 // deploy. If it shows an older value, you're on a cached version: hard-refresh
 // with Ctrl+Shift+R (Cmd+Shift+R on Mac) to load the new build.
-const APP_VERSION = '2026-06-10-r108';
+const APP_VERSION = '2026-06-10-r109';
 console.log('%c[AuditPro] build ' + APP_VERSION, 'color:#c8f064;font-weight:700;');
 DB.init();
 renderOverview();

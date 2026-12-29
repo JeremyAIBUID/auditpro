@@ -5,16 +5,18 @@
 -- Since 28 Dec 2026 it also checks P1 (the master list keeps approved fields only): checks 17, 18, 27
 -- and 28. Until sql/p1-master-approved-fields.sql has been run, those four fail (18 only if master
 -- holds such a field), by design.
+-- Since 29 Dec 2026 it also checks P3 (every save stamps its row): checks 5, 7, 17, 19 and 29. Until
+-- sql/p3-updated-at.sql has been run, those five fail, by design.
 --
 -- HOW TO RUN: SQL Editor → New query → paste this WHOLE file → Run.
 -- It is ONE read-only SELECT. It changes nothing, so it is safe to run as often as you like.
 --
 -- WHAT YOU SHOULD SEE: one row per check, plus a last row "SUMMARY".
---   Every row has ok = true, and SUMMARY reads "all 45 checks ok".
+--   Every row has ok = true, and SUMMARY reads "all 47 checks ok".
 --   Any ok = false → copy the whole result to Claude. Do not roll back on your own.
 --
 -- Area A: the eight tables in public, each locked as its step left it (B1, B5.1–B5.6).
--- Area B: the functions: B1's helpers and Worker RPCs, who may run them, the three trigger functions.
+-- Area B: the functions: B1's helpers and Worker RPCs, who may run them, the four trigger functions.
 -- Area C: what a NEW table, counter or function starts with (B6.1).
 -- Area D: Storage: the Invoices bucket and who may reach its files.
 -- Area E: the rest of the database: Realtime, extensions, login roles.
@@ -24,7 +26,8 @@
 --   (23/23, 16 Dec 2026), b1-verify.sql (30/30, 24 Nov 2026), and the B6 survey (18 Dec 2026).
 --   Each check says which. Checks 42, 43, 44, 51 and 52 had not been read live by name or value
 --   before this file's first run (20 Dec 2026), which confirmed them. Checks 17, 18, 27 and 28 are
---   p1-verify.sql's checks 1, 4, 2 and 3.
+--   p1-verify.sql's checks 1, 4, 2 and 3. The stamp triggers in 5, 7, 17 and 19, and check 29, are
+--   p3-verify.sql's checks 1 to 6.
 --
 -- What SQL cannot see, so this file does not check: Auth's settings (sign-ups off, email
 -- confirmation, minimum password length 12), the Worker (Cloudflare), which schemas the API
@@ -198,7 +201,8 @@ checks (n, area, check_name, expected, actual) as (
          || 'ap_audit_sessions_venue_read PERMISSIVE {authenticated} SELECT: can_work / -; '
          || 'ap_audit_sessions_venue_update PERMISSIVE {authenticated} UPDATE: can_work / tagged and can_work; '
          || 'anon nothing; authenticated INSERT,SELECT,UPDATE; '
-         || 'CREATE TRIGGER ap_audit_sessions_keep_venue BEFORE UPDATE ON ap_audit_sessions FOR EACH ROW EXECUTE FUNCTION private.ap_audit_sessions_keep_venue() [O]',
+         || 'CREATE TRIGGER ap_audit_sessions_keep_venue BEFORE UPDATE ON ap_audit_sessions FOR EACH ROW EXECUTE FUNCTION private.ap_audit_sessions_keep_venue() [O]; '
+         || 'CREATE TRIGGER ap_audit_sessions_touch BEFORE INSERT OR UPDATE ON ap_audit_sessions FOR EACH ROW EXECUTE FUNCTION private.ap_touch_updated_at() [O]',
          (select l.said || '; ' || t.said from locked l join own_triggers t on t.tbl = l.tbl where l.tbl = 'ap_audit_sessions')
   union all
   -- Expected: as b5-6-verify.sql checks 1–5 (B5.6: read and save per venue, add and delete owner only)
@@ -211,8 +215,9 @@ checks (n, area, check_name, expected, actual) as (
          (select said from locked where tbl = 'ap_clients')
   union all
   -- Expected: as b5-6-verify.sql check 11 (the keep-slug trigger, enabled)
-  select 7, 'A tables', 'ap_clients keep-slug trigger (B5.6)',
-         'CREATE TRIGGER ap_clients_keep_slug BEFORE UPDATE ON ap_clients FOR EACH ROW EXECUTE FUNCTION private.ap_clients_keep_slug() [O]',
+  select 7, 'A tables', 'ap_clients triggers: keep-slug (B5.6), stamp (P3)',
+         'CREATE TRIGGER ap_clients_keep_slug BEFORE UPDATE ON ap_clients FOR EACH ROW EXECUTE FUNCTION private.ap_clients_keep_slug() [O]; '
+         || 'CREATE TRIGGER ap_clients_touch BEFORE INSERT OR UPDATE ON ap_clients FOR EACH ROW EXECUTE FUNCTION private.ap_touch_updated_at() [O]',
          (select said from own_triggers where tbl = 'ap_clients')
   union all
   -- Expected: as b5-6-verify.sql check 25 (B1's two auth tables: read your own rows, or the owner reads all; no writes)
@@ -305,8 +310,9 @@ checks (n, area, check_name, expected, actual) as (
             from public.ap_profiles where is_owner)
   union all
   -- Expected: as p1-verify.sql check 1 (the approved-fields trigger, enabled, and no other)
-  select 17, 'A tables', 'ap_master_products approved-fields trigger (P1)',
-         'CREATE TRIGGER ap_master_products_approved_only BEFORE INSERT OR UPDATE ON ap_master_products FOR EACH ROW EXECUTE FUNCTION private.ap_master_products_approved_only() [O]',
+  select 17, 'A tables', 'ap_master_products triggers: approved fields (P1), stamp (P3)',
+         'CREATE TRIGGER ap_master_products_approved_only BEFORE INSERT OR UPDATE ON ap_master_products FOR EACH ROW EXECUTE FUNCTION private.ap_master_products_approved_only() [O]; '
+         || 'CREATE TRIGGER ap_master_products_touch BEFORE INSERT OR UPDATE ON ap_master_products FOR EACH ROW EXECUTE FUNCTION private.ap_touch_updated_at() [O]',
          coalesce((select string_agg(replace(pg_get_triggerdef(t.oid), 'public.', '') || ' [' || t.tgenabled::text || ']', '; '
                                      order by t.tgname collate "C")
                      from pg_trigger t where t.tgrelid = 'public.ap_master_products'::regclass and not t.tgisinternal), 'none')
@@ -322,6 +328,13 @@ checks (n, area, check_name, expected, actual) as (
                             where e.key <> all (array['n', 'name', 'cat', 'subcat', 'barcode', 'barcodes', 'caseBarcode', 'unitVol', 'vol',
                                     'fullMl', 'serveVol', 'serves', 'tareG', 'fullG', 'density', 'soldAs', 'caseSize'])
                             group by e.key) x), 'none')
+  union all
+  -- Expected: as p3-verify.sql check 3
+  select 19, 'A tables', 'ap_batches trigger: stamp (P3)',
+         'CREATE TRIGGER ap_batches_touch BEFORE INSERT OR UPDATE ON ap_batches FOR EACH ROW EXECUTE FUNCTION private.ap_touch_updated_at() [O]',
+         coalesce((select string_agg(replace(pg_get_triggerdef(t.oid), 'public.', '') || ' [' || t.tgenabled::text || ']', '; '
+                                     order by t.tgname collate "C")
+                     from pg_trigger t where t.tgrelid = 'public.ap_batches'::regclass and not t.tgisinternal), 'none')
 
   -- ═══ B. The functions ═════════════════════════════════════════════════════════════════════
   union all
@@ -397,6 +410,20 @@ checks (n, area, check_name, expected, actual) as (
              from regexp_matches(substring(p.prosrc from 'any \(\s*array\[([^]]*)\]'), '''([^'']+)''', 'g') m)
                       || case when md5(regexp_replace(p.prosrc, '\s+', '', 'g')) = '728a099cac28e56fc00c4770502b3586' then '' else ' (CODE CHANGED)' end
                      from pg_proc p where p.oid = to_regprocedure('private.ap_master_products_approved_only()')), 'missing')
+  union all
+  -- Expected: as p3-verify.sql checks 5 and 6
+  select 29, 'B functions', 'private.ap_touch_updated_at(), the stamp triggers'' function (P3)',
+         'invoker, empty search_path, returns trigger, anon and authenticated may not call it, stamps every save later than the last',
+         coalesce((select case when p.prosecdef then 'DEFINER' else 'invoker' end
+                          || ', ' || case when p.proconfig @> array['search_path=""'] then 'empty search_path'
+                                          else 'search_path ' || coalesce(array_to_string(p.proconfig, ' '), 'not pinned') end
+                          || ', returns ' || format_type(p.prorettype, null)
+                          || ', ' || case when has_function_privilege('anon', p.oid, 'EXECUTE')
+                                            or has_function_privilege('authenticated', p.oid, 'EXECUTE')
+                                          then 'anon or authenticated MAY call it' else 'anon and authenticated may not call it' end
+                          || ', ' || case when md5(regexp_replace(regexp_replace(p.prosrc, '--[^\n]*', '', 'g'), '\s+', '', 'g')) = '920e567f76e10e17e511f209664fdb24'
+                                          then 'stamps every save later than the last' else 'CODE CHANGED' end
+                     from pg_proc p where p.oid = to_regprocedure('private.ap_touch_updated_at()')), 'missing')
 
   -- ═══ C. New objects start locked (B6.1) ═══════════════════════════════════════════════════
   union all

@@ -5,7 +5,7 @@
 <meta charset="UTF-8">
 <script>
 // Force reload if cached version is old
-const APP_VERSION = '3.8-2026-06-10-r106';
+const APP_VERSION = '3.8-2026-06-10-r109';
 if(localStorage.getItem('ap_version') !== APP_VERSION) {
   localStorage.setItem('ap_version', APP_VERSION);
   if(performance.navigation?.type !== 1) location.reload(true);
@@ -1445,7 +1445,7 @@ function pendingOther(e) { return !!(e.by && _authUser && _authUser.email && e.b
 async function pendingSendOne(e) {
   const rev = e.rev;
   let out;
-  try { out = await sendProductChange(e.slug, e.prod, e.intent, e.tries > 0); }
+  try { out = await sendProductChange(e); }
   catch(err) { console.warn('[AuditPro] r106 — product change error:', err); out = { result: 'retry', reason: 'error' }; }
   e.tries++;
   const items = pendingAll().items;
@@ -1492,20 +1492,49 @@ function pendingReapply(slug) {
   });
 }
 
-// One read-change-write against the venue row. → { result: 'ok' | 'retry' | 'refused' | 'clash' | 'missing', reason, status }
-async function sendProductChange(slug, prod, intent, again) {
+// r109 (pre-invite job 3) — the same pack size or case barcode was changed on another device since this
+// phone loaded the product: neither wins silently. Both values are shown and the user picks.
+// e.sent = what this phone itself has sent for this entry, so its own earlier save is never "another device".
+const PICK_WORDS = { caseSize: 'units per case', caseBarcode: 'case barcode' };
+function pendingPick(e, cur) {
+  if(e.intent !== 'patch' || !e.before) return;
+  Object.keys(PICK_WORDS).forEach(f => {
+    const val = v => v === undefined || v === null || v === 0 ? '' : String(v);
+    const mine = val(e.prod[f]), stored = val(cur[f]);
+    if(!mine || stored === mine || stored === val(e.before[f]) || ((e.sent || {})[f] || []).includes(stored)) return;
+    const keepMine = confirm(e.name + ': ' + PICK_WORDS[f] + ' was also changed on another device.\n\n' +
+      'Saved on the other device: ' + (stored || '(blank)') + '\nYours, not saved yet: ' + mine + '\n\n' +
+      'OK = use yours. Cancel = keep the other one.');
+    if(keepMine) { e.before[f] = cur[f] === undefined ? null : cur[f]; return; }
+    delete e.prod[f];
+    if(e.slug !== session.clientId) return;
+    const p = PRODUCTS.find(x => (x.name||x.n||'').toLowerCase() === e.name.toLowerCase());
+    if(p) { p[f] = cur[f]; saveToStorage(); }
+  });
+}
+
+// One product change against the venue row: read it, change that product, and save it back ONLY IF nobody has
+// saved the venue in between (updated_at, stamped by the database: sql/p3-updated-at.sql). If somebody has,
+// read again and make the change on top of theirs. → { result: 'ok' | 'retry' | 'refused' | 'clash' | 'missing', reason, status }
+async function sendProductChange(e) {
+  const slug = e.slug, intent = e.intent, again = e.tries > 0;
+  let seen = null;   // the version the last save was refused on
   const failed = res => (res.reason === 'norows' || (res.reason === 'http' && res.status === 403))
     ? { result: 'refused' } : { result: 'retry', reason: res.reason, status: res.status, renew: res.renew };
   // Load current client data — r104 FIX 2: through the ONE door (the user's token)
-    const res = await sbRequest('ap_clients?slug=eq.' + encodeURIComponent(slug) + '&select=data');
+  for(let turn = 0; turn < 8; turn++) {
+    const res = await sbRequest('ap_clients?slug=eq.' + encodeURIComponent(slug) + '&select=data,updated_at');
     if(!res.ok) return failed(res);
     const rows = res.rows;
     if(!rows.length) return { result: 'refused' };   // this login cannot see the venue
+    const at = rows[0].updated_at || null;
+    if(seen && seen.at === at) return { result: 'refused' };   // nobody saved in between: it was not allowed
 
     const clientData = rows[0].data || {};
     if(!clientData.products) clientData.products = [];
 
     // Add if not already there, else update
+    let prod = e.prod;
     const name = prod.n || prod.name || '';
     const exists = clientData.products.findIndex(p=>(p.n||p.name||'').toLowerCase()===name.toLowerCase());
 
@@ -1544,6 +1573,8 @@ async function sendProductChange(slug, prod, intent, again) {
 
     if(exists >= 0) {
       const cur = clientData.products[exists];
+      pendingPick(e, cur);
+      prod = e.prod;
       const merged = { ...cur, ...prod };
       // r44 — multi-barcode UNION: scanning a variant for an existing product ADDS it to
       // the product's barcode list rather than overwriting. Union cur ∪ prod (both primary
@@ -1585,17 +1616,23 @@ async function sendProductChange(slug, prod, intent, again) {
     // Save back via PATCH — r104: through the ONE door, and it must PROVE it landed (the r102 rule):
     // return=representation + select=slug, and a PATCH that changed zero rows is a FAILURE. Under RLS
     // a blocked update answers 204/[] exactly like a success; r101's return=minimal called that saved.
-    const patchRes = await sbRequest('ap_clients?slug=eq.' + encodeURIComponent(slug) + '&select=slug', {
+    Object.keys(PICK_WORDS).forEach(f => { if(prod[f]) { const l = (e.sent = e.sent || {})[f] = (e.sent[f] || []); if(!l.includes(String(prod[f]))) l.push(String(prod[f])); } });
+    pendingStore();
+    const patchRes = await sbRequest('ap_clients?slug=eq.' + encodeURIComponent(slug) + '&updated_at=' + (at ? 'eq.' + encodeURIComponent(at) : 'is.null') + '&select=slug', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
       body: JSON.stringify({ data: clientData })
     }, { write: true });
     if(patchRes.ok) {
       return { result: 'ok' };
+    } else if(patchRes.reason === 'norows') {
+      seen = { at };          // another device saved first, or it is not allowed: the next read says which
     } else {
       console.warn('[AuditPro] PATCH failed:', patchRes.reason, patchRes.status || '', writeFailDetail(patchRes));
       return failed(patchRes);
     }
+  }
+  return { result: 'retry', reason: 'http', status: 409 };   // the venue keeps changing: it stays waiting
 }
 
 // ─── VENUE SWITCHER ───────────────────────────────
