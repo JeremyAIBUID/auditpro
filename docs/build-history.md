@@ -3140,3 +3140,21 @@ Written, pushed and live 29 Dec 2026. Decisions, tests, hashes and live checks: 
 other venue the login works on; re-importing sales still adds to the period's totals; the report record is
 kept in the venue record, not in the period's own row; a phone or a second desktop can still overwrite. The
 next job fixes the overwriting and the tare copy (Jeremy, 29 Dec 2026).
+
+## TWO DEVICES NO LONGER OVERWRITE EACH OTHER (desktop r109, phone r109 / P3)
+
+Written and tested 29 Dec 2026, not live. Decisions, tests, hashes, run order and live checks: `docs/auth-design.md`
+§4 "P3". Rules: `CLAUDE.md` "Two devices".
+
+**Traps met while building it:**
+- A conditional PATCH that matches nothing and one that RLS blocks answer the same (`200 []`). Only a re-read of
+  the row's `updated_at` tells them apart.
+- This app's own save, read back before its answer arrived, looked like another device's and raised a question.
+  What was sent is remembered (`_sent`).
+- Merging an invoice and its period's purchases separately could keep one side's invoice and the other's lines.
+- Two devices could each start a venue's first period: the look before Finalise now covers "no period yet".
+- An unexpected error while combining left the save "on its way" for ever. It now counts as not landed.
+- The venue record could go out before a period saved by the same click, if the code named it first. No action did,
+  but the queue now guarantees the order.
+- The form's own serve suggestion (30 / 150 ml) blocked the shared list's serve size: it counted as typed.
+- Broken copies that "survived" were mostly a second guard doing its job; the copy has to break both.

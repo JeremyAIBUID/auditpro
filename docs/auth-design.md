@@ -1814,19 +1814,75 @@ r101 phone after B1 arrives without a venue tag, by design, and does not fail an
   below; live checks 1 and 2 passed, 3 and 4 pending). Since B5.3,
   master writes are owner-only (§6 note 3, decided 15 Dec 2026), so an auditor's density or product
   edit stays in the venue's own products and never reaches master;
-- the overwrite job: the phone's product push and two desktops can overwrite each other; set `updated_at`
-  (added by Jeremy, 29 Dec 2026; the next job). **In the same job (Jeremy, 29 Dec 2026):** a desktop product
-  save must not copy tare, full weight or anything else to the same-named product in other venues; each venue
-  keeps its own tare unless the owner chooses otherwise. Today `saveProduct`'s edit branch copies category,
-  sub-category, unit and serve size, tare, full weight, density and sold-as, and merges the barcodes.
-  **Decided by Jeremy, 29 Dec 2026:** an owner-only box on the product form, unticked by default, "Also use
-  this tare and full weight in my other venues", and nothing is copied unless it is ticked; and a NEW product
-  is no longer added to the other venues: each venue's list holds only what it stocks (master still supplies
-  name, size and density when a venue adds it);
+- the overwrite job, with `updated_at`, the tare copied between venues, and new products added to other venues:
+  **written and tested 29 Dec 2026, not live** ("P3", below);
 - an escaping/injection pass;
 - ~~make the backup owner-only~~: **done in r102** (B3a). `runBackupExport` asks `authCheckOwner()`
   before it reads a single table, and refuses anyone but the owner (ticked off 16 Dec 2026);
 - decide how clients get published reports.
+
+### P3 — two devices no longer overwrite each other (written and tested 29 Dec 2026; NOT live)
+
+**Status:** committed locally as `6ccb45d`. Not pushed, and the SQL has not been run. Pre-invite job 3: desktop
+r109, phone r109 and `sql/p3-updated-at.sql`. The rules for the code are in `CLAUDE.md` "Two devices".
+
+**Decided by Jeremy, 29 Dec 2026:**
+1. Check before saving, then combine.
+2. The same field of the same thing changed by two people: neither wins silently. The first save stays; the
+   second person sees both values and picks. Delete against edit of a product: the product is kept, and a
+   message says what changed it. (He asked for who/what. **The message cannot name the person**: no save
+   records who made it. It says what changed, and "on another device". Naming needs a new column.)
+3. A period finalised, closed or rolled over on another device: the second change is refused, "Not saved: this
+   period was closed on another device.", and the screen is updated. Late changes go through Reopen.
+4. Add product fills size, serve, tare and density from the shared list when the name matches. Every field stays
+   editable, except density for anyone but the owner.
+5. An owner-only box, unticked, "Also use this tare and full weight in my other venues". Nothing else is copied
+   to other venues, and a new product is not added to them. Claude's choice: a same-named product of another size
+   is skipped, and the message names the venue, because the tare of another bottle size would be wrong.
+
+**How it works:** `updated_at` had never changed since May, so nothing could tell that a row had moved on. P3's
+trigger stamps it on every save. r109 sends "only if `updated_at` is still the one I loaded". A save that matches
+nothing answers like a refused one, so the row is read again: same stamp = not allowed, new stamp = combine.
+
+**Tested 29 Dec 2026** on the local database with the real SQL, whole desktops and phones sharing it:
+- two devices: 327 checks: every case of the survey, in both orders, as owner, auditor, auditor of two venues, client
+  member and a login with no role; both choices; lost answers; two roll overs at the same moment; plus random
+  runs of three desktops and a phone (3 further seeds, 84 checks). r108 / r106 fail the same tests;
+- the r108 failure suite again: desktop 3,376, phone 337; the SQL 61;
+- 105 broken copies, all caught (51 for r108's rules less one that r109 made meaningless, and 55 new);
+- Variance and Reports against r108: the functions behind the numbers are byte-identical, and 126,726 values over
+  3 periods in 5 states had 0 differences.
+
+Not seen in a real browser, and nothing was run live.
+
+| File (as committed) | sha256 |
+|---|---|
+| `index.html` | `ddcafb385047c38d3648a3fa27d2e2541c23b772dec24bcebc50b30d6425bc74` |
+| `mobile.html` = `mobile2.html` | `3d3490eaa8eca0ca7563edc78581408b7871a630f9aec7c1b2150be7df4aa9fa` |
+| `sql/p3-updated-at.sql` | `0aa14bde0f405b0a8d1ba60ac1829ce984ec9f63ded8bec0eb622597507ceefd` |
+| `sql/p3-verify.sql` | `fbdad4699c7c88654608285c8ce5c30b47e58af070af8131ff9f8197b1acc32a` |
+| `sql/p3-rollback.sql` | `5828483d77e9153f315fec33cbcb2d51b18a7b548514beeebdeb2f77067b99c0` |
+| `sql/b6-final-verify.sql` | `d2b471a9801b04abd3f63f90ac8b3030c2be6fd1b2f42f83b976f9e7729faef8` |
+
+**Run order:**
+1. Desktop → Finalise audit → Download backup.
+2. SQL Editor: `sql/p3-updated-at.sql`. Success is one row, "P3 every save stamps its row".
+3. `sql/p3-verify.sql`: all 7 ok. Then `sql/b6-final-verify.sql`: all 47 ok.
+4. Push r109. The SQL goes first: without it r109 cannot see another device's save.
+5. Reload every open desktop tab and phone. One still on r108 / r106 can still overwrite.
+
+**Live checks:**
+1. The desktop console shows `2026-06-10-r109`, the phone r109; 1 Up's variance is unchanged.
+2. Two desktop tabs, both loaded: change one product's par in the first and another product's in the second. The
+   second says "Combined with changes made on another device", and after a reload both are there.
+3. The same two tabs, the same product's par, two values: the second tab shows both and asks.
+4. Add product, type a name from the shared list, leave the box: size, serve, tare and density fill in. Cancel.
+5. The phone: change a pack size while a desktop tab is open, then save something else on that tab. Both stay.
+
+**Known limits:** a refused period change reads the venue back, so another unsaved edit of that venue in the same
+moment can go with it. A product renamed on one device and edited on another ends up twice (nothing is lost).
+
+**Undo:** revert the build commit and push, reload every device, then `sql/p3-rollback.sql`. In that order.
 
 ### P2 — a save that did not land is always visible (live 29 Dec 2026)
 
